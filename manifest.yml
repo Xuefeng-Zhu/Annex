@@ -156,6 +156,7 @@ permissions:
   scopes:
     - 'storage:app'
     - 'read:jira-work'
+    - 'write:jira-work'
     - 'write:page:confluence'
 app:
   # Placeholder for local validation. Replace through Forge registration for a hosted app.
