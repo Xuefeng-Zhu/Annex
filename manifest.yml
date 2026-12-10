@@ -16,7 +16,7 @@ modules:
         - verify_claims
   'rovo:mcp':
     - key: validated-agents
-      name: Validated Agents
+      name: Annex
       tools:
         - record_claim
         - verify_claims
@@ -107,7 +107,7 @@ modules:
           description: Identifier returned by the validation tool.
   'jira:projectPage':
     - key: validation-dashboard
-      title: Validated Agents
+      title: Annex
       resource: project-page
       render: native
       resolver:

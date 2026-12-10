@@ -1,6 +1,6 @@
-# Validated Agents
+# Annex
 
-Validated Agents brings agent validation and Jira changelog verification into Jira Service Management. Deterministic code grades replay evidence, measures drift, and reconciles claims. QA signs runs, and the Validation Officer Rovo agent explains the recorded evidence.
+Annex brings agent validation and Jira changelog verification into Jira Service Management. Deterministic code grades replay evidence, measures drift, and reconciles claims. QA signs runs, and the Validation Officer Rovo agent explains the recorded evidence.
 
 ## Run locally
 
@@ -17,7 +17,7 @@ The local demo uses 40 synthetic records and reports **38/40** for v1, **29/40**
 
 ## Jira Service Management walkthrough
 
-In a registered installation, open **Validated Agents** from the project sidebar in **SUP** or another Jira project. The selected project determines where the app reads and writes issues. [Jira project page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/)
+In a registered installation, open **Annex** from the project sidebar in **SUP** or another Jira project. The selected project determines where the app reads and writes issues. [Jira project page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/)
 
 - **Agent registry** lists the agent owner, current version, and QA status. **Load GxP sample** bulk-creates 20 synthetic deviations and 20 CAPAs with the `va-sample` label, then transitions them to Done where the workflow exposes a matching transition. The result shows issues that remain open. The demo replays the same frozen sample outcomes regardless of workflow status. Repeating the load fills in missing cases and retries transitions.
 - **Runs** shows the v1/v2 comparison. Review a run to inspect expected and observed values, record a QA signature with a reason, or file a Jira Deviation for failures. When a live replay changes an existing agent configuration, the app records a Change Control with the configuration diff.

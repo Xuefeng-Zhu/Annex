@@ -1,0 +1,46 @@
+name: forge-deploy
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Atlassian site to install on
+        default: fankzhu.atlassian.net
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency: forge-deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+      FORGE_DISABLE_ANALYTICS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npm i -g @forge/cli@latest
+      - name: register app on first run
+        run: |
+          if grep -q "Placeholder for local validation" manifest.yml; then
+            forge register Annex --personal --accept-terms --non-interactive --verbose
+            sed -i '/Placeholder for local validation/d' manifest.yml
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add manifest.yml
+            git commit -m "chore: register Forge app id [skip ci]"
+            git push
+          fi
+      - name: lint
+        run: forge lint --non-interactive
+        continue-on-error: true
+      - run: forge deploy -e development --non-interactive --verbose
+      - name: install or upgrade
+        run: |
+          SITE="${{ github.event.inputs.site || 'fankzhu.atlassian.net' }}"
+          forge install -e development --site "$SITE" --product jira --non-interactive --confirm-scopes \
+            || forge install -e development --site "$SITE" --product jira --upgrade --non-interactive --confirm-scopes

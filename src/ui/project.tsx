@@ -57,7 +57,7 @@ function ProjectPage() {
   }
 
   return <Stack space="space.200">
-    <Heading size="large">Validated Agents</Heading>
+    <Heading size="large">Annex</Heading>
     {error && <SectionMessage appearance="error">{error}</SectionMessage>}
     {notice && <SectionMessage appearance="information">{notice}</SectionMessage>}
     {problems.length > 0 && <SectionMessage appearance="warning">

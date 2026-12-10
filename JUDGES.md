@@ -1,4 +1,4 @@
-# Validated Agents
+# Annex
 
 **Codegeist 2026 · Apps for Specialized Industries**
 
@@ -21,7 +21,7 @@ Both versions make the same two priority errors. The sole configuration change m
 
 ## Walkthrough on a registered Jira installation
 
-1. In **SUP**, open **Validated Agents → Agent registry** and click **Load GxP sample**. Find the created issues with `project = SUP AND labels = va-sample`. The app uses the project's creatable issue types and reports any issues that could not reach Done.
+1. In **SUP**, open **Annex → Agent registry** and click **Load GxP sample**. Find the created issues with `project = SUP AND labels = va-sample`. The app uses the project's creatable issue types and reports any issues that could not reach Done.
 2. Open **Runs** and compare v1 with v2. Open v2's **Review** to see the expected and missing patient impact values. **File deviation** creates a Jira work item with the failed cases.
 3. Open **Claims verification**. Sample claim 5 says priority changed to High, while the simulated changelog shows Medium. Sample claim 6 has no corresponding change. Enter a project issue key to check recorded claims against live Jira evidence.
 4. Return to the v2 run, enter a QA rationale, and sign. In **Validation Reports**, choose **Save to Jira**. Open the stored report and the HTML attachment on the Change Control issue. On a connected Confluence installation, **Publish to Confluence** publishes the same signed evidence to the selected space.
