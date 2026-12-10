@@ -34,7 +34,8 @@ modules:
           title: Agent ID
           type: string
           required: true
-          description: Registered agent identifier, or the identifier used by the external agent.
+          description: Registered agent identifier, or the identifier used by the external
+            agent.
         issueKey: &issue-key
           title: Jira issue key
           type: string
@@ -54,7 +55,8 @@ modules:
           title: Claimed changes
           type: string
           required: true
-          description: JSON object mapping Jira field IDs to display values or null for clears.
+          description: JSON object mapping Jira field IDs to display values or null for
+            clears.
     - key: verify_claims
       name: Verify change claims
       function: verify-claims-handler
@@ -86,12 +88,14 @@ modules:
           title: Agent configuration
           type: string
           required: true
-          description: JSON with instructions, knowledge page IDs and versions, actions, and model.
+          description: JSON with instructions, knowledge page IDs and versions, actions,
+            and model.
         outputsJson:
           title: Replay outputs
           type: string
           required: true
-          description: JSON object keyed by Jira issue key with the corresponding output for each case.
+          description: JSON object keyed by Jira issue key with the corresponding output
+            for each case.
     - key: get_validation_report
       name: Get the validation report
       function: report-handler
@@ -160,8 +164,7 @@ permissions:
     - 'read:space:confluence'
     - 'write:page:confluence'
 app:
-  # Placeholder for local validation. Replace through Forge registration for a hosted app.
-  id: ari:cloud:ecosystem::app/24a1e687-e508-43f0-89db-c15d9c13ade5
+  id: ari:cloud:ecosystem::app/76cc7174-8bc6-4faf-bd59-7f3a6af9fe25
   runtime:
     name: nodejs22.x
   compatibility:
@@ -171,7 +174,8 @@ app:
       required: false
   rovo:
     tag: gxpval
-    description: Validate agent versions, compare replay evidence, and reconcile Jira change claims.
+    description: Validate agent versions, compare replay evidence, and reconcile
+      Jira change claims.
     keywords:
       - gxp
       - validation
