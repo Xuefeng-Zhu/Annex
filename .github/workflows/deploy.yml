@@ -27,7 +27,13 @@ jobs:
       - name: register app on first run
         run: |
           if grep -q "Placeholder for local validation" manifest.yml; then
-            forge register Annex --personal --accept-terms --non-interactive --verbose
+            SPACE=$(forge developer-spaces list --json --non-interactive 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);const a=Array.isArray(j)?j:(j.developerSpaces||j.spaces||[]);console.log(a[0]?.id||"")}catch{console.log("")}})')
+            if [ -z "$SPACE" ]; then
+              forge developer-spaces create "Frank Zhu Apps" --json --non-interactive | tee /tmp/space.json
+              SPACE=$(node -e 'const j=require("/tmp/space.json");console.log(j.id||j.developerSpace?.id||j.data?.id||"")')
+            fi
+            echo "dev space: $SPACE"
+            forge register Annex -s "$SPACE" --accept-terms --non-interactive --verbose
             sed -i '/Placeholder for local validation/d' manifest.yml
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
