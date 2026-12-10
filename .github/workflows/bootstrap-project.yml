@@ -1,0 +1,27 @@
+name: bootstrap-jira-project
+on:
+  workflow_dispatch:
+    inputs:
+      site: { default: fankzhu.atlassian.net }
+      key: { default: GXP }
+      name: { default: GxP Validation }
+      lead: { default: "557058:b0e8ea2c-9e61-43fc-ac92-21a83ebebdfc" }
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - name: create project if missing
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: |
+          B="https://${{ inputs.site }}/rest/api/3"
+          A="$FORGE_EMAIL:$FORGE_API_TOKEN"
+          code=$(curl -s -o /tmp/p.json -w '%{http_code}' -u "$A" "$B/project/${{ inputs.key }}")
+          echo "lookup: $code"
+          if [ "$code" = "200" ]; then jq '{key,name,projectTypeKey}' /tmp/p.json; exit 0; fi
+          body=$(jq -n --arg k "${{ inputs.key }}" --arg n "${{ inputs.name }}" --arg l "${{ inputs.lead }}" \
+            '{key:$k,name:$n,leadAccountId:$l,projectTypeKey:"software",projectTemplateKey:"com.pyxis.greenhopper.jira:gh-simplified-kanban-classic",assigneeType:"UNASSIGNED"}')
+          code=$(curl -s -o /tmp/c.json -w '%{http_code}' -u "$A" -H 'Content-Type: application/json' -X POST "$B/project" -d "$body")
+          echo "create: $code"; cat /tmp/c.json; echo
+          [ "${code:0:1}" = "2" ]
