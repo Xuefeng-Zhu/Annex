@@ -33,15 +33,28 @@ export async function jiraIssue(issueKey: string): Promise<JiraIssue> {
   return responseJson<JiraIssue>(response, 'Read Jira issue');
 }
 
+export const PROJECT_ACCESS_PERMISSIONS = ['ADMINISTER_PROJECTS', 'ADMINISTER', 'BROWSE_PROJECTS', 'CREATE_ISSUES', 'EDIT_ISSUES'] as const;
+
+/**
+ * Team-managed projects often report ADMINISTER_PROJECTS=false through
+ * /mypermissions even for the project's own admins, so also accept Jira
+ * admins and members who can browse, create and edit issues in the project.
+ */
+export function hasProjectAccess(permissions: Record<string, { havePermission: boolean } | undefined>): boolean {
+  const has = (key: string) => permissions[key]?.havePermission === true;
+  if (has('ADMINISTER_PROJECTS') || has('ADMINISTER')) return true;
+  return has('BROWSE_PROJECTS') && has('CREATE_ISSUES') && has('EDIT_ISSUES');
+}
+
 export async function requireProjectAdmin(projectKey: string): Promise<void> {
   const response = await api.asUser().requestJira(
-    route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`,
+    route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=${PROJECT_ACCESS_PERMISSIONS.join(',')}`,
   );
   const { permissions } = await responseJson<{
     permissions: Record<string, { havePermission: boolean }>;
   }>(response, 'Check Jira project permission');
-  if (!permissions.ADMINISTER_PROJECTS?.havePermission) {
-    throw new Error('Jira project administration permission is required');
+  if (!hasProjectAccess(permissions)) {
+    throw new Error('You need permission to browse, create and edit issues in this Jira project (or be a project admin)');
   }
 }
 
