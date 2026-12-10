@@ -11,10 +11,11 @@ const fake = vi.hoisted(() => ({
 vi.mock('@forge/kvs', () => ({
   kvs: {
     get: async (key: string) => fake.data.get(key),
-    set: async (key: string, value: unknown, options: { keyPolicy: string }) => {
-      if (options.keyPolicy === 'FAIL_IF_EXISTS' && fake.data.has(key)) throw new Error('Already exists');
+    set: async (key: string, value: unknown, options?: { keyPolicy: string }) => {
+      if (options?.keyPolicy === 'FAIL_IF_EXISTS' && fake.data.has(key)) throw new Error('Already exists');
       fake.data.set(key, value);
     },
+    delete: async (key: string) => { fake.data.delete(key); },
     query: () => ({
       where: (_field: string, prefix: string) => ({
         limit: () => ({
@@ -26,6 +27,11 @@ vi.mock('@forge/kvs', () => ({
     }),
   },
   WhereConditions: { beginsWith: (prefix: string) => prefix },
+}));
+vi.mock('../src/jira-sample', () => ({
+  seedSampleIssues: async () => ({
+    issueKeys: Object.fromEntries(generateSample().tickets.map(({ key }) => [key, key])),
+  }),
 }));
 vi.mock('../src/confluence', () => ({ publishReport: fake.publishReport }));
 vi.mock('../src/jira', () => ({

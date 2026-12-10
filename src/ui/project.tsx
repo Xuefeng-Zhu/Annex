@@ -84,7 +84,7 @@ function ProjectPage() {
           ) : (
             <Inline>
               <Button appearance="primary" isDisabled={busy} onClick={() => {
-                void perform(async () => setDashboard(await invoke('loadSample')));
+                void perform(async () => setDashboard((await invoke('loadSample')).dashboard));
               }}>Load GxP sample</Button>
             </Inline>
           )}

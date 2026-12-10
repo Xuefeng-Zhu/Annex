@@ -6,7 +6,8 @@ import { signRun, type SignatureRecord } from './core/signature';
 import { buildSuite, compareRuns, runValidation, type RunComparison, type ValidationRun } from './core/validation';
 import { createAgentVersion, sortKeys, type AgentConfig, type AgentVersion } from './core/version';
 import { readResolvedTickets, requireProjectAdmin, requireVisibleIssues } from './jira';
-import { listByPrefix, putOnce } from './storage';
+import { deleteSampleIssues, seedSampleIssues } from './jira-sample';
+import { listByPrefix, putOnce, withStorageLock } from './storage';
 
 interface StoredRun {
   agentId: string;
@@ -19,11 +20,19 @@ interface StoredRun {
 const runPrefix = (project: string, agent = '') => `run:${project}:${agent}${agent ? ':' : ''}`;
 const approvalKey = (project: string, agent: string, id: string) => `approval:${project}:${agent}:${id}`;
 const sampleKey = (project: string) => `sample:${project}`;
+type SampleState = string | { owner: string; issueKeys: Record<string, string> };
 
-async function sampleRuns(project: string): Promise<StoredRun[]> {
-  const sampleOwner = await kvs.get<string>(sampleKey(project));
-  if (!sampleOwner) return [];
-  const sample = runSample();
+async function readSample(project: string) {
+  const state = await kvs.get<SampleState>(sampleKey(project));
+  if (!state) return undefined;
+  return typeof state === 'string'
+    ? { owner: state, sample: runSample() }
+    : { owner: state.owner, sample: runSample(state.issueKeys) };
+}
+
+function sampleRuns(state: Awaited<ReturnType<typeof readSample>>): StoredRun[] {
+  if (!state) return [];
+  const { sample, owner: sampleOwner } = state;
   return [
     { agentId: sampleAgentId, owner: sampleOwner, version: sample.version1, run: sample.baseline },
     { agentId: sampleAgentId, owner: sampleOwner, version: sample.version2, run: sample.candidate,
@@ -33,7 +42,7 @@ async function sampleRuns(project: string): Promise<StoredRun[]> {
 
 async function getRun(project: string, agent: string, id: string): Promise<StoredRun> {
   const stored = agent === sampleAgentId
-    ? (await sampleRuns(project)).find(({ run }) => run.id === id)
+    ? sampleRuns(await readSample(project)).find(({ run }) => run.id === id)
     : await kvs.get<StoredRun>(`${runPrefix(project, agent)}${id}`);
   if (!stored) throw new Error('Validation run not found');
   if (agent !== sampleAgentId) await requireVisibleIssues(stored.run.cases.map(({ caseId }) => caseId));
@@ -53,19 +62,36 @@ async function summarize(project: string, stored: StoredRun) {
 
 export async function loadSample(project: string, accountId: string) {
   await requireProjectAdmin(project);
-  await putOnce(sampleKey(project), accountId);
+  return withStorageLock(`lock:sample:${project}`, async () => {
+    const result = await seedSampleIssues(project);
+    if (Object.keys(result.issueKeys).length === 40) {
+      const old = await kvs.get<SampleState>(sampleKey(project));
+      const owner = typeof old === 'string' ? old : old?.owner ?? accountId;
+      await kvs.set<SampleState>(sampleKey(project), { owner, issueKeys: result.issueKeys });
+    }
+    return result;
+  });
+}
+
+export async function resetSample(project: string) {
+  await requireProjectAdmin(project);
+  return withStorageLock(`lock:sample:${project}`, async () => {
+    const result = await deleteSampleIssues(project);
+    if (!result.problems.length) await kvs.delete(sampleKey(project));
+    return result;
+  });
 }
 
 export async function projectDashboard(project: string) {
   await requireProjectAdmin(project);
   const stored = await listByPrefix<StoredRun>(runPrefix(project));
-  const samples = await sampleRuns(project);
-  const sample = samples.length ? runSample() : undefined;
+  const state = await readSample(project);
+  const samples = sampleRuns(state);
   return {
     runs: await Promise.all(stored.sort(newestFirst).map((record) => summarize(project, record))),
-    sample: sample ? {
+    sample: state ? {
       runs: await Promise.all(samples.map((record) => summarize(project, record))),
-      verification: sample.verification,
+      verification: state.sample.verification,
     } : null,
   };
 }
@@ -75,7 +101,7 @@ function newestFirst(a: StoredRun, b: StoredRun) {
 }
 
 async function agentRuns(project: string, agent: string) {
-  const records = agent === sampleAgentId ? await sampleRuns(project)
+  const records = agent === sampleAgentId ? sampleRuns(await readSample(project))
     : await listByPrefix<StoredRun>(runPrefix(project, agent));
   return records.sort(newestFirst);
 }

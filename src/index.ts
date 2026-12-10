@@ -1,14 +1,15 @@
 import { makeResolver } from '@forge/resolver';
 import { verifyIssueAsUser } from './claim-store';
 import { agentId, issueKey, projectKey, requireAccount, runId, spaceId, text } from './input';
-import { approve, loadSample, projectDashboard, publish, reviewRun } from './validation-store';
+import { approve, loadSample, projectDashboard, publish, resetSample, reviewRun } from './validation-store';
 
 type RunSelection = { agentId: string; runId: string };
 type Dashboard = ReturnType<typeof projectDashboard>;
 
 export type UiResolvers = {
   dashboard: () => Dashboard;
-  loadSample: () => Dashboard;
+  loadSample: () => Promise<{ dashboard: Awaited<Dashboard>; sample: Awaited<ReturnType<typeof loadSample>> }>;
+  resetSample: () => Promise<{ dashboard: Awaited<Dashboard>; sample: Awaited<ReturnType<typeof resetSample>> }>;
   review: (payload: RunSelection) => ReturnType<typeof reviewRun>;
   approve: (payload: RunSelection & { reason: string }) => Dashboard;
   publish: (payload: RunSelection & { spaceId: string }) => ReturnType<typeof publish>;
@@ -20,8 +21,14 @@ export const handler = makeResolver<UiResolvers>({
 
   loadSample: async ({ context }) => {
     const project = projectKey(context.extension?.project?.key);
-    await loadSample(project, requireAccount(context.accountId));
-    return projectDashboard(project);
+    const sample = await loadSample(project, requireAccount(context.accountId));
+    return { dashboard: await projectDashboard(project), sample };
+  },
+
+  resetSample: async ({ context }) => {
+    const project = projectKey(context.extension?.project?.key);
+    const sample = await resetSample(project);
+    return { dashboard: await projectDashboard(project), sample };
   },
 
   review: ({ payload, context }) =>

@@ -22,3 +22,17 @@ export async function putOnce<T>(key: string, value: T): Promise<T> {
     throw error;
   }
 }
+
+export async function withStorageLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  try {
+    await kvs.set(key, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 2, unit: 'MINUTES' } });
+  } catch (error) {
+    if (await kvs.get(key)) throw new Error('This operation is already in progress. Try again shortly.');
+    throw error;
+  }
+  try {
+    return await operation();
+  } finally {
+    await kvs.delete(key);
+  }
+}

@@ -91,17 +91,28 @@ export function generateSample() {
   return { tickets, version1, version2, outputs1, outputs2, claims, changes };
 }
 
-export function runSample() {
+export function runSample(issueKeys: Readonly<Record<string, string>> = {}) {
   const sample = generateSample();
-  const suite = buildSuite(sample.tickets);
-  const baseline = runValidation(suite, sample.version1.hash, sample.outputs1, '2026-11-24T13:00:00Z');
-  const candidate = runValidation(suite, sample.version2.hash, sample.outputs2, '2026-11-24T13:01:00Z');
+  const issueKey = (fixtureKey: string) => issueKeys[fixtureKey] ?? fixtureKey;
+  const mapOutput = (outputs: typeof sample.outputs1) => Object.fromEntries(
+    Object.entries(outputs).map(([key, outcome]) => [
+      issueKey(key), { ...outcome, linkedCapa: outcome.linkedCapa && issueKey(outcome.linkedCapa) },
+    ]),
+  );
+  const tickets = sample.tickets.map((ticket) => ({
+    ...ticket, key: issueKey(ticket.key),
+    outcome: { ...ticket.outcome, linkedCapa: ticket.outcome.linkedCapa && issueKey(ticket.outcome.linkedCapa) },
+  }));
+  const outputs1 = mapOutput(sample.outputs1);
+  const outputs2 = mapOutput(sample.outputs2);
+  const claims = sample.claims.map((claim) => ({ ...claim, issueKey: issueKey(claim.issueKey) }));
+  const changes = sample.changes.map((change) => ({ ...change, issueKey: issueKey(change.issueKey) }));
+  const suite = buildSuite(tickets);
+  const baseline = runValidation(suite, sample.version1.hash, outputs1, '2026-11-24T13:00:00Z');
+  const candidate = runValidation(suite, sample.version2.hash, outputs2, '2026-11-24T13:01:00Z');
   return {
-    ...sample,
-    suite,
-    baseline,
-    candidate,
+    ...sample, tickets, outputs1, outputs2, claims, changes, suite, baseline, candidate,
     comparison: compareRuns(baseline, candidate),
-    verification: verifyClaims(sample.claims, sample.changes),
+    verification: verifyClaims(claims, changes),
   };
 }
