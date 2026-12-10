@@ -1,0 +1,28 @@
+name: forge-demo-site
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency: forge-deploy
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+      FORGE_DISABLE_ANALYTICS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm i -g @forge/cli@latest
+      - name: provision demo site
+        run: forge site provision --non-interactive --verbose 2>&1 | tee provision.log
+      - run: forge deploy -e development --non-interactive
+      - name: install on demo site (Jira)
+        run: |
+          forge install -e development --demo-site --product jira --non-interactive --confirm-scopes \
+            || forge install -e development --demo-site --product jira --upgrade --non-interactive --confirm-scopes
+      - run: forge install list --non-interactive || true
