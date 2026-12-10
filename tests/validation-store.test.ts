@@ -35,6 +35,7 @@ vi.mock('../src/jira-sample', () => ({
   seedSampleIssues: async () => ({
     issueKeys: Object.fromEntries(generateSample().tickets.map(({ key }) => [key, key])),
   }),
+  deleteSampleIssues: async () => ({ deleted: 40, problems: [] }),
 }));
 vi.mock('../src/confluence', () => ({
   publishReport: fake.publishReport, confluenceAvailable: fake.confluenceAvailable,
@@ -49,7 +50,8 @@ vi.mock('../src/jira', () => ({
   readResolvedTickets: async () => generateSample().tickets,
 }));
 
-import { approve, getReport, getStatus, loadSample, projectDashboard, publish, readJiraReport, replay } from '../src/validation-store';
+import { approve, fileRunDeviation, getReport, getStatus, loadSample, projectDashboard, publish,
+  readJiraReport, replay, resetSample } from '../src/validation-store';
 
 describe('validation workflow with mocked Forge storage and product APIs', () => {
   beforeEach(() => {
@@ -103,6 +105,22 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     expect(fake.publishReport).not.toHaveBeenCalled();
     expect(fake.createGxpIssue).toHaveBeenCalledOnce();
     expect(fake.attachReport.mock.lastCall?.[3]).toContain(signature.runHash);
+
+    await resetSample('DEV');
+    expect((await projectDashboard('DEV')).sample).toBeNull();
+    expect((await getReport('DEV', sampleAgentId, id)).signature).toEqual(signature);
+  });
+
+  test('files a deterministic Deviation for a failing run and reuses the Jira issue on retry', async () => {
+    await loadSample('DEV', 'owner');
+    const { latest } = await getStatus('DEV', sampleAgentId);
+    const id = latest!.runId;
+    await fileRunDeviation('DEV', sampleAgentId, id);
+    await fileRunDeviation('DEV', sampleAgentId, id);
+    expect(fake.createGxpIssue).toHaveBeenCalledExactlyOnceWith(
+      'DEV', 'Deviation', expect.stringContaining(sampleAgentId),
+      expect.arrayContaining(['DEV-3: patientImpact']), expect.arrayContaining(['gxp-risk-high']),
+    );
   });
 
   test('compares live agent replays against a signed baseline and checks source issue access', async () => {
