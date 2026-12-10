@@ -18,6 +18,7 @@ export type UiResolvers = {
   report: (payload: RunSelection) => ReturnType<typeof readJiraReport>;
   confluence: () => ReturnType<typeof projectConfluenceAvailable>;
   fileDeviation: (payload: RunSelection) => ReturnType<typeof fileRunDeviation>;
+  projectClaims: (payload: { issueKey: string }) => ReturnType<typeof verifyIssueAsUser>;
   issueEvidence: () => ReturnType<typeof verifyIssueAsUser>;
 };
 
@@ -60,5 +61,7 @@ export const handler = makeResolver<UiResolvers>({
   fileDeviation: ({ payload, context }) => fileRunDeviation(projectKey(context.extension?.project?.key),
     agentId(payload.agentId), runId(payload.runId)),
 
+  projectClaims: ({ payload, context }) => verifyIssueAsUser(
+    issueKey(payload.issueKey), projectKey(context.extension?.project?.key)),
   issueEvidence: ({ context }) => verifyIssueAsUser(issueKey(context.extension?.issue?.key)),
 });

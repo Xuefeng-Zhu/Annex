@@ -42,8 +42,10 @@ async function getEvidence(issueId: string, issueKey: string, actor: 'user' | 'a
   return { claims, verification };
 }
 
-export async function verifyIssueAsUser(issueKey: string) {
+export async function verifyIssueAsUser(issueKey: string, project?: string) {
   const issue = await jiraIssue(issueKey);
+  const issueProject = issue.fields.project as { key?: string } | undefined;
+  if (project && issueProject?.key !== project) throw new Error('Choose an issue in the current Jira project');
   const [evidence, check] = await Promise.all([
     getEvidence(issue.id, issue.key, 'user'),
     kvs.get<{ checkedAt: string }>(`verification:${issue.id}`),

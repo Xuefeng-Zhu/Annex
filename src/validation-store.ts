@@ -93,6 +93,8 @@ export async function projectDashboard(project: string) {
     sample: state ? {
       runs: await Promise.all(samples.map((record) => summarize(project, record))),
       verification: state.sample.verification,
+      claims: state.sample.claims,
+      comparison: state.sample.comparison,
     } : null,
   };
 }
