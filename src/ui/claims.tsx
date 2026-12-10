@@ -1,12 +1,16 @@
 import { makeInvoke } from '@forge/bridge';
-import { Button, Heading, Inline, Label, SectionMessage, Stack, Text, Textfield } from '@forge/react';
+import { Box, Heading, Inline, Label, LoadingButton, SectionMessage, Stack, Text, Textfield } from '@forge/react';
 import { useState } from 'react';
 import type { UiResolvers } from '../index';
-import { EvidenceTable, IssueLink } from './evidence-table';
+import { summarizeClaims, type Claims } from './claim-summary';
+import { cardStyle, ClaimStatus, EvidenceTable, IssueLink } from './evidence-table';
 
 const invoke = makeInvoke<UiResolvers>();
 type Evidence = Awaited<ReturnType<UiResolvers['projectClaims']>>;
-type Claims = Pick<Evidence, 'claims' | 'verification'>;
+function ClaimSummary({ evidence }: { evidence: Claims }) {
+  const { verified, contradicted, unverified } = summarizeClaims(evidence);
+  return <Text>{verified} verified · {contradicted} contradicted by changelog · {unverified} unverified</Text>;
+}
 
 function ClaimTable({ evidence }: { evidence: Claims }) {
   const issueByClaim = new Map(evidence.claims.map(({ id, issueKey }) => [id, issueKey]));
@@ -21,7 +25,7 @@ function ClaimTable({ evidence }: { evidence: Claims }) {
         values: [
           issue ? <IssueLink issue={issue} /> : '—', 'claimId' in item ? item.claimId : '—', item.field,
           'expected' in item ? item.expected ?? '(cleared)' : '—',
-          'change' in item ? item.change.to ?? '(cleared)' : '—', item.status,
+          'change' in item ? item.change.to ?? '(cleared)' : '—', <ClaimStatus status={item.status} />,
         ],
       };
     })}
@@ -37,7 +41,6 @@ export function ClaimsScreen({ sample }: { sample?: Claims }) {
   async function verify() {
     setBusy(true);
     setError('');
-    setEvidence(undefined);
     try {
       setEvidence(await invoke('projectClaims', { issueKey: key }));
     } catch (error) {
@@ -48,20 +51,28 @@ export function ClaimsScreen({ sample }: { sample?: Claims }) {
   }
 
   return <Stack space="space.200">
-    <Label labelFor="claim-issue">Jira issue key</Label>
-    <Textfield id="claim-issue" value={key} onChange={(event) => setKey(event.target.value)} />
-    <Inline><Button isDisabled={busy || !key.trim()} onClick={() => void verify()}>
-      {busy ? 'Verifying…' : 'Verify issue claims'}
-    </Button></Inline>
-    {error && <SectionMessage appearance="error">{error}</SectionMessage>}
-    {evidence && <Stack space="space.100">
-      {evidence.lastAutomaticCheck && <Text>Last automatic check {evidence.lastAutomaticCheck}</Text>}
-      <ClaimTable evidence={evidence} />
-    </Stack>}
-    {sample && <>
-      <Heading size="small">Sample claim verification</Heading>
-      <Text>Simulated claims and changelog evidence for the six sample cases.</Text>
-      <ClaimTable evidence={sample} />
-    </>}
+    {sample && <Box xcss={cardStyle}>
+      <Stack space="space.100">
+        <Heading size="small">Sample claim verification</Heading>
+        <ClaimSummary evidence={sample} />
+        <ClaimTable evidence={sample} />
+      </Stack>
+    </Box>}
+    <Box xcss={cardStyle}>
+      <Stack space="space.100">
+        <Heading size="small">Look up an issue</Heading>
+        <Label labelFor="claim-issue">Jira issue key</Label>
+        <Textfield id="claim-issue" value={key} onChange={(event) => setKey(event.target.value)} />
+        <Inline><LoadingButton isLoading={busy} isDisabled={!key.trim()} onClick={() => void verify()}>
+          Verify issue claims
+        </LoadingButton></Inline>
+        {error && <SectionMessage appearance="error">{error}</SectionMessage>}
+        {evidence && <>
+          <ClaimSummary evidence={evidence} />
+          {evidence.lastAutomaticCheck && <Text>Last automatic check {evidence.lastAutomaticCheck}</Text>}
+          <ClaimTable evidence={evidence} />
+        </>}
+      </Stack>
+    </Box>
   </Stack>;
 }

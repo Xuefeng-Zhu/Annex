@@ -1,8 +1,9 @@
 import { makeInvoke } from '@forge/bridge';
-import { Button, Heading, Inline, Label, SectionMessage, Spinner, Stack, Text, Textfield } from '@forge/react';
+import { Box, Button, Heading, Inline, Label, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield } from '@forge/react';
+import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
-import { EvidenceTable, IssueLink, showValue } from './evidence-table';
+import { cardStyle, EvidenceTable, Hash, IssueLink, QaStatus, RiskStatus, showValue } from './evidence-table';
 
 const invoke = makeInvoke<UiResolvers>();
 type Dashboard = Awaited<ReturnType<UiResolvers['dashboard']>>;
@@ -10,42 +11,72 @@ type StoredReport = Awaited<ReturnType<UiResolvers['report']>>;
 type Reports = Awaited<ReturnType<UiResolvers['reports']>>;
 type Selection = Parameters<UiResolvers['report']>[0];
 
+function ReportSection({ title, children }: { title: string; children: ReactNode }) {
+  return <Box xcss={cardStyle}>
+    <Stack space="space.100">
+      <Heading size="small">{title}</Heading>
+      {children}
+    </Stack>
+  </Box>;
+}
+
+function ReportField({ label, children }: { label: string; children: ReactNode }) {
+  return <Inline space="space.100" alignBlock="center" shouldWrap>
+    <Text><Strong>{label}</Strong></Text>
+    {typeof children === 'string' ? <Text>{children}</Text> : children}
+  </Inline>;
+}
+
 function Report({ report }: { report: StoredReport }) {
   const { agentName, run, version, comparison, signature } = report.evidence;
   return <Stack space="space.150">
     <Heading size="medium">Validation report for {agentName}</Heading>
-    {report.issueKey && <Inline space="space.100"><Text>Change Control</Text><IssueLink issue={report.issueKey} /></Inline>}
-    <Heading size="small">IQ · Installation Qualification</Heading>
-    <Text>Configuration {version.hash} captured {version.createdAt}</Text>
-    <Text>Model {version.config.model} · Actions {version.config.actions.join(', ') || 'None'}</Text>
-    <Text>Versioned knowledge {showValue(version.config.knowledge)}</Text>
-    <Text>Configuration diff {showValue(version.diff)}</Text>
-    <Heading size="small">OQ · Operational Qualification</Heading>
-    <Text>Run {run.id} executed {run.createdAt}</Text>
-    <Text>{run.score.passed}/{run.score.total} cases passed ({run.score.percent}%) · {run.risk} risk</Text>
-    {comparison && <>
-      <Text>Baseline {comparison.previousVersion}</Text>
-      <Text>{comparison.regressions.length} regressions · {comparison.fixes.length} fixes · {comparison.deltaPercentagePoints} percentage points</Text>
-      <Text>Regressed cases {comparison.regressions.map(({ caseId }) => caseId).join(', ') || 'None'}</Text>
-      <Text>Fixed cases {comparison.fixes.map(({ caseId }) => caseId).join(', ') || 'None'}</Text>
-    </>}
-    <Heading size="small">PQ · Performance Qualification</Heading>
-    <Text>Resolved-ticket suite {run.suiteHash}</Text>
-    {signature && <>
-      <Text>Signed by {signature.accountId} on {signature.signedAt} · {signature.meaning}</Text>
-      <Text>Reason {signature.reason}</Text>
-      <Text>Signed run hash {signature.runHash}</Text>
-    </>}
-    <Heading size="small">Trace matrix</Heading>
-    <EvidenceTable label="Trace matrix" columns={['Issue', 'Requirement', 'Expected', 'Actual', 'Result', 'Evidence']}
-      rows={run.cases.flatMap(({ caseId, fields }) => fields.map(({ field, expected, actual, passed, evidence }) => ({
-        key: `${caseId}:${field}`, values: [<IssueLink issue={caseId} />, field, expected, showValue(actual),
-          passed ? 'Pass' : 'Fail', evidence],
-      })))} />
+    {report.issueKey && <ReportField label="Change Control"><IssueLink issue={report.issueKey} /></ReportField>}
+    <ReportSection title="IQ · Installation Qualification">
+      <ReportField label="Configuration hash"><Hash value={version.hash} /></ReportField>
+      <ReportField label="Captured">{version.createdAt}</ReportField>
+      <ReportField label="Model">{version.config.model}</ReportField>
+      <ReportField label="Actions">{version.config.actions.join(', ') || 'None'}</ReportField>
+      <ReportField label="Versioned knowledge">{showValue(version.config.knowledge)}</ReportField>
+      <ReportField label="Configuration diff">{showValue(version.diff)}</ReportField>
+    </ReportSection>
+    <ReportSection title="OQ · Operational Qualification">
+      <ReportField label="Run"><Hash value={run.id} /></ReportField>
+      <ReportField label="Executed">{run.createdAt}</ReportField>
+      <ReportField label="Cases passed">{`${run.score.passed}/${run.score.total} (${run.score.percent}%)`}</ReportField>
+      <ReportField label="Risk"><RiskStatus risk={run.risk} /></ReportField>
+      {comparison && <>
+        <ReportField label="Baseline version"><Hash value={comparison.previousVersion} /></ReportField>
+        <ReportField label="Change">
+          {`${comparison.regressions.length} regressions · ${comparison.fixes.length} fixes · ${comparison.deltaPercentagePoints} percentage points`}
+        </ReportField>
+        <ReportField label="Regressed cases">{comparison.regressions.map(({ caseId }) => caseId).join(', ') || 'None'}</ReportField>
+        <ReportField label="Fixed cases">{comparison.fixes.map(({ caseId }) => caseId).join(', ') || 'None'}</ReportField>
+      </>}
+    </ReportSection>
+    <ReportSection title="PQ · Performance Qualification">
+      <ReportField label="Resolved-ticket suite"><Hash value={run.suiteHash} /></ReportField>
+      <Heading size="small">Trace matrix</Heading>
+      <EvidenceTable label="Trace matrix" columns={['Issue', 'Requirement', 'Expected', 'Actual', 'Result', 'Evidence']}
+        rows={run.cases.flatMap(({ caseId, fields }) => fields.map(({ field, expected, actual, passed, evidence }) => ({
+          key: `${caseId}:${field}`, values: [<IssueLink issue={caseId} />, field, expected, showValue(actual),
+            <Lozenge appearance={passed ? 'success' : 'removed'}>{passed ? 'Pass' : 'Fail'}</Lozenge>, evidence],
+        })))} />
+    </ReportSection>
+    <ReportSection title="QA signature">
+      <QaStatus signed={Boolean(signature)} />
+      {signature && <>
+        <ReportField label="Reviewer">{signature.accountId}</ReportField>
+        <ReportField label="Signed on">{signature.signedAt}</ReportField>
+        <ReportField label="Meaning">{signature.meaning}</ReportField>
+        <ReportField label="Reason">{signature.reason}</ReportField>
+        <ReportField label="Signed run hash"><Hash value={signature.runHash} /></ReportField>
+      </>}
+    </ReportSection>
   </Stack>;
 }
 
-export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
+export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; onPublished: (runId: string) => void }) {
   const [reports, setReports] = useState<Reports>([]);
   const [selected, setSelected] = useState<StoredReport>();
   const [confluence, setConfluence] = useState(false);
@@ -75,7 +106,6 @@ export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
   }, []);
 
   function openReport(selection: Selection) {
-    setSelected(undefined);
     void perform(async () => setSelected(await invoke('report', selection)));
   }
 
@@ -83,6 +113,7 @@ export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
     void perform(async () => {
       try {
         const result = await invoke('publish', { ...selection, spaceId });
+        onPublished(selection.runId);
         if (result.destination === 'jira') {
           setSelected(await invoke('report', selection));
           setNotice(`Stored the report and attached it to ${result.issueKey}.`);
@@ -99,7 +130,9 @@ export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
     {error && <SectionMessage appearance="error">{error}</SectionMessage>}
     {notice && <SectionMessage appearance="success">{notice}</SectionMessage>}
     {confluenceError && <SectionMessage appearance="warning">{confluenceError}</SectionMessage>}
-    {busy && <Spinner />}
+    {busy && <Inline space="space.100" alignBlock="center">
+      <Spinner size="small" /><Text>Working on reports</Text>
+    </Inline>}
     {confluence && <>
       <Label labelFor="space-id">Confluence space ID</Label>
       <Textfield id="space-id" value={space} onChange={(event) => setSpace(event.target.value)} />
@@ -108,7 +141,7 @@ export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
     <EvidenceTable label="Signed runs ready to publish" columns={['Agent', 'Run', 'QA signed', 'Publish']}
       empty="Sign a validation run in Runs to publish its report."
       rows={runs.flatMap(({ agentId, runId, signature }) => signature ? [{
-        key: runId, values: [agentId, runId.slice(0, 12), signature.signedAt,
+        key: runId, values: [agentId, <Hash value={runId} />, <Stack space="space.050"><QaStatus signed /><Text>{signature.signedAt}</Text></Stack>,
           <Inline space="space.100" shouldWrap>
             <Button isDisabled={busy} onClick={() => publish({ agentId, runId })}>Save to Jira</Button>
             {confluence && <Button isDisabled={busy || !space.trim()}
@@ -119,7 +152,7 @@ export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
     <EvidenceTable label="Stored Jira validation reports" columns={['Agent', 'Run', 'Change Control', 'Report']}
       empty="No reports stored in this project."
       rows={reports.map(({ agentId, runId, issueKey, attachmentId }) => ({
-        key: runId, values: [agentId, runId.slice(0, 12), issueKey ? <IssueLink issue={issueKey} /> : 'Attachment pending',
+        key: runId, values: [agentId, <Hash value={runId} />, issueKey ? <IssueLink issue={issueKey} /> : <Lozenge appearance="moved">Attachment pending</Lozenge>,
           <Inline space="space.100" shouldWrap>
             <Button isDisabled={busy} onClick={() => openReport({ agentId, runId })}>View report</Button>
             {!attachmentId && <Button isDisabled={busy} onClick={() => publish({ agentId, runId })}>Retry attachment</Button>}
