@@ -10,12 +10,37 @@ const labelQuery = (project: string) => `project = "${project}" AND labels = "${
 const journalKey = (project: string) => `sample-jira:${project}`;
 const sampleFields = ['project', 'labels', 'status'];
 
+function belongsToSample(issue: JiraIssue, project: string) {
+  const issueProject = issue.fields.project as { key?: string } | undefined;
+  return issueProject?.key === project && jiraLabels(issue.fields).includes(sampleLabel);
+}
+
 async function readSampleIssue(id: string, project: string): Promise<JiraIssue | undefined> {
   const response = await api.asUser().requestJira(route`/rest/api/3/issue/${id}?fields=project,labels,status`);
   if (response.status === 404) return undefined;
   const issue = await responseJson<JiraIssue>(response, 'Check Jira sample issue');
-  const issueProject = issue.fields.project as { key?: string } | undefined;
-  if (issueProject?.key === project && jiraLabels(issue.fields).includes(sampleLabel)) return issue;
+  return belongsToSample(issue, project) ? issue : undefined;
+}
+
+async function fetchSampleIssues(ids: string[], project: string) {
+  const issues: JiraIssue[] = [];
+  for (let start = 0; start < ids.length; start += 100) {
+    const batch = ids.slice(start, start + 100);
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/bulkfetch`, {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ issueIdsOrKeys: batch, fields: sampleFields }),
+    });
+    const result = await responseJson<{ issues: JiraIssue[] }>(response, 'Read Jira sample issues');
+    issues.push(...result.issues.filter((issue) => belongsToSample(issue, project)));
+    // Jira reports missing or inaccessible issues per ID. Confirm each omission before replacing a case.
+    const returned = new Set(result.issues.map(({ id }) => id));
+    const omitted = batch.filter((id) => !returned.has(id));
+    const checked = await inBatches(omitted, (id) => readSampleIssue(id, project));
+    for (const outcome of checked) {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      if (outcome.value) issues.push(outcome.value);
+    }
+  }
+  return issues;
 }
 
 async function inBatches<T, R>(items: T[], operation: (item: T) => Promise<R>) {
@@ -26,14 +51,12 @@ async function inBatches<T, R>(items: T[], operation: (item: T) => Promise<R>) {
   return results;
 }
 
-async function sampleIssues(project: string) {
+async function sampleIssueIds(project: string) {
   const [tracked, found] = await Promise.all([
     kvs.get<string[]>(journalKey(project)),
     searchIssues(labelQuery(project), sampleFields),
   ]);
-  const ids = [...new Set([...(tracked ?? []), ...found.map(({ id }) => id)])];
-  const results = await inBatches(ids, (id) => readSampleIssue(id, project));
-  return { ids, results };
+  return [...new Set([...(tracked ?? []), ...found.map(({ id }) => id)])];
 }
 
 async function resolve(issue: JiraIssue): Promise<boolean> {
@@ -52,12 +75,8 @@ async function resolve(issue: JiraIssue): Promise<boolean> {
 
 export async function seedSampleIssues(project: string) {
   const tickets = generateSample().tickets;
-  const { ids, results } = await sampleIssues(project);
-  // A failed read cannot establish that the corresponding sample case is missing.
-  const existing = results.flatMap((result) => {
-    if (result.status === 'rejected') throw result.reason;
-    return result.value ? [result.value] : [];
-  });
+  const ids = await sampleIssueIds(project);
+  const existing = await fetchSampleIssues(ids, project);
   const fixtureKeys = new Map(tickets.map(({ key }) => [sampleCaseLabel(key), key]));
   const byFixture = new Map<string, JiraIssue>();
   function register(issues: JiraIssue[]) {
@@ -86,12 +105,12 @@ export async function seedSampleIssues(project: string) {
     if (created.length !== missing.length || result.errors?.length) {
       problems.push(`Jira created ${created.length} of ${missing.length} requested sample issues.`);
     }
-    const reads = await inBatches(created, ({ id }) => readSampleIssue(id, project));
-    register(reads.flatMap((result, index) => {
-      if (result.status === 'fulfilled' && result.value) return [result.value];
-      problems.push(`Could not read ${created[index].key} after creation.`);
-      return [];
-    }));
+    const read = await fetchSampleIssues(created.map(({ id }) => id), project);
+    register(read);
+    const readIds = new Set(read.map(({ id }) => id));
+    for (const issue of created) {
+      if (!readIds.has(issue.id)) problems.push(`Could not read ${issue.key} after creation.`);
+    }
   }
 
   const issues = [...byFixture.values()];
@@ -109,19 +128,15 @@ export async function seedSampleIssues(project: string) {
 }
 
 export async function deleteSampleIssues(project: string) {
-  const { ids, results } = await sampleIssues(project);
+  const ids = await sampleIssueIds(project);
   const remaining: string[] = [];
   const problems: string[] = [];
-  const verified = results.flatMap((result, index) => {
-    if (result.status === 'fulfilled') return result.value ? [result.value] : [];
-    remaining.push(ids[index]);
-    problems.push(`Could not confirm that Jira issue ${ids[index]} belongs to this project's sample.`);
-    return [];
-  });
-  const deletions = await inBatches(verified, async (issue) => {
+  const deletions = await inBatches(ids, async (id) => {
+    const issue = await readSampleIssue(id, project);
+    if (!issue) return false;
     // Omit deleteSubtasks so a sample issue cannot cascade to other issues.
-    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issue.id}`, { method: 'DELETE' });
-    if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${id}`, { method: 'DELETE' });
+    if (!response.ok && response.status !== 404) throw new Error(`${issue.key}: HTTP ${response.status}`);
     return response.ok;
   });
   let deleted = 0;
@@ -129,8 +144,8 @@ export async function deleteSampleIssues(project: string) {
     if (result.status === 'fulfilled') {
       if (result.value) deleted++;
     } else {
-      remaining.push(verified[index].id);
-      problems.push(`Could not delete ${verified[index].key}: ${String(result.reason)}.`);
+      remaining.push(ids[index]);
+      problems.push(`Could not verify or delete Jira issue ${ids[index]}: ${String(result.reason)}.`);
     }
   }
   if (remaining.length) await kvs.set(journalKey(project), remaining);
