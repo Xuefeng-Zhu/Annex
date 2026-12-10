@@ -1,0 +1,20 @@
+name: seed-gxp-sample
+on:
+  workflow_dispatch:
+    inputs:
+      site: { default: fankzhu.atlassian.net }
+      project: { default: GXP }
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx tsx scripts/seed-sample.ts
+        env:
+          SITE: ${{ inputs.site }}
+          PROJECT: ${{ inputs.project }}
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
