@@ -106,15 +106,17 @@ function ProjectPage() {
           ))}
           {selected.signature ? (
             <>
-              <Label labelFor="space-id">Confluence space ID</Label>
+              <Label labelFor="space-id">Confluence space ID (optional)</Label>
               <Textfield id="space-id" value={space} onChange={(event) => setSpace(event.target.value)} />
               <Inline>
-                <Button appearance="primary" isDisabled={busy || !space.trim()} onClick={() => {
+                <Button appearance="primary" isDisabled={busy} onClick={() => {
                   void perform(async () => {
                     const page = await invoke('publish', {
-                      agentId: selected.agentId, runId: selected.runId, spaceId: space,
+                      agentId: selected.agentId, runId: selected.runId, spaceId: space.trim() || undefined,
                     });
-                    setNotice(`Published Confluence page ${page.id}`);
+                    setNotice(page.destination === 'confluence'
+                      ? `Published Confluence page ${page.id}`
+                      : `Stored the report and attached it to ${page.issueKey}`);
                   });
                 }}>Publish</Button>
               </Inline>

@@ -96,7 +96,7 @@ modules:
       name: Get the validation report
       function: report-handler
       actionVerb: GET
-      description: Read the Confluence storage-format report for a stored run.
+      description: Read the IQ/OQ/PQ report for a stored run.
       inputs:
         projectKey: *project-key
         agentId: *agent-id
@@ -157,6 +157,7 @@ permissions:
     - 'storage:app'
     - 'read:jira-work'
     - 'write:jira-work'
+    - 'read:space:confluence'
     - 'write:page:confluence'
 app:
   # Placeholder for local validation. Replace through Forge registration for a hosted app.

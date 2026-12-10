@@ -1,12 +1,13 @@
 import { kvs } from '@forge/kvs';
-import { publishReport } from './confluence';
-import { renderReport } from './core/report';
+import { confluenceAvailable, publishReport } from './confluence';
+import { renderReport, type ReportData } from './core/report';
 import { runSample, sampleAgentId } from './core/sample';
 import { signRun, type SignatureRecord } from './core/signature';
 import { buildSuite, compareRuns, runValidation, type RunComparison, type ValidationRun } from './core/validation';
-import { createAgentVersion, sortKeys, type AgentConfig, type AgentVersion } from './core/version';
-import { readResolvedTickets, requireProjectAdmin, requireVisibleIssues } from './jira';
+import { createAgentVersion, sha256, sortKeys, type AgentConfig, type AgentVersion } from './core/version';
+import { readResolvedTickets, requireProjectAdmin, requireVisibleIssues, searchIssues } from './jira';
 import { deleteSampleIssues, seedSampleIssues } from './jira-sample';
+import { attachReport, createGxpIssue, type CreatedIssue } from './jira-work';
 import { listByPrefix, putOnce, withStorageLock } from './storage';
 
 interface StoredRun {
@@ -145,6 +146,9 @@ export async function replay(
   if (Buffer.byteLength(JSON.stringify(record)) > 200 * 1024) {
     throw new Error('Run evidence exceeds the Phase 1 storage limit of 200 KiB');
   }
+  if (records[0] && records[0].version.hash !== version.hash) {
+    await ensureRunIssue(project, record, 'Change Control');
+  }
   await putOnce(`${runPrefix(project, agent)}${run.id}`, record);
   return summarize(project, record);
 }
@@ -157,12 +161,89 @@ export async function approve(project: string, agent: string, id: string, accoun
   return putOnce(approvalKey(project, agent, run.id), signature);
 }
 
-export async function getReport(project: string, agent: string, id: string) {
-  await requireProjectAdmin(project);
+interface JiraReport {
+  evidence: ReportData;
+  issueKey?: string;
+  attachmentId?: string;
+}
+
+const jiraReportPrefix = (project: string) => `jira-report:${project}:`;
+const jiraReportKey = (project: string, agent: string, id: string) => `${jiraReportPrefix(project)}${agent}:${id}`;
+
+async function reportData(project: string, agent: string, id: string): Promise<ReportData> {
   const { run, version, comparison } = await getRun(project, agent, id);
   const signature = await kvs.get<SignatureRecord>(approvalKey(project, agent, id));
-  const storageXhtml = renderReport({ agentName: agent, run, version, comparison, signature });
-  return { id, storageXhtml, signature: signature ?? null };
+  return { agentName: agent, run, version, comparison, signature };
+}
+
+async function readSavedReport(project: string, agent: string, id: string) {
+  const saved = await kvs.get<JiraReport>(jiraReportKey(project, agent, id));
+  if (saved && agent !== sampleAgentId) {
+    await requireVisibleIssues(saved.evidence.run.cases.map(({ caseId }) => caseId));
+  }
+  return saved;
+}
+
+export async function getReport(project: string, agent: string, id: string) {
+  await requireProjectAdmin(project);
+  const data = (await readSavedReport(project, agent, id))?.evidence ?? await reportData(project, agent, id);
+  return { id, storageXhtml: renderReport(data), signature: data.signature ?? null };
+}
+
+export async function listJiraReports(project: string) {
+  await requireProjectAdmin(project);
+  const records = await listByPrefix<JiraReport>(jiraReportPrefix(project));
+  return records.map(({ evidence, issueKey, attachmentId }) => ({
+    agentId: evidence.agentName, runId: evidence.run.id, signedAt: evidence.signature?.signedAt,
+    issueKey, attachmentId,
+  })).sort((a, b) => sortKeys(b.signedAt ?? '', a.signedAt ?? ''));
+}
+
+export async function readJiraReport(project: string, agent: string, id: string) {
+  await requireProjectAdmin(project);
+  const saved = await readSavedReport(project, agent, id);
+  if (!saved) throw new Error('Jira validation report not found');
+  return saved;
+}
+
+export async function projectConfluenceAvailable(project: string) {
+  await requireProjectAdmin(project);
+  return confluenceAvailable();
+}
+
+async function ensureRunIssue(project: string, { run, version, agentId }: Pick<StoredRun, 'run' | 'version' | 'agentId'>,
+  kind: 'Change Control' | 'Deviation') {
+  const hash = sha256([project, agentId, kind, kind === 'Change Control' ? version.hash : run.id]);
+  const label = `va-evidence-${hash}`;
+  const key = `work:${project}:${hash}`;
+  return withStorageLock(`lock:${key}`, async () => {
+    const stored = await kvs.get<CreatedIssue>(key);
+    if (stored) return stored;
+    const [existing] = await searchIssues(`project = "${project}" AND labels = "${label}"`, ['key']);
+    const failed = run.cases.filter(({ passed }) => !passed);
+    const details = kind === 'Change Control'
+      ? Object.entries(version.diff).flatMap(([field, { before, after }]) => [
+        `${field} before: ${JSON.stringify(before).slice(0, 1500)}`,
+        `${field} after: ${JSON.stringify(after).slice(0, 1500)}`,
+      ])
+      : failed.slice(0, 20).map(({ caseId, fields }) =>
+        `${caseId}: ${fields.filter(({ passed }) => !passed).map(({ field }) => field).join(', ')}`);
+    if (kind === 'Deviation' && failed.length > 20) details.push('See the validation run for all failing cases.');
+    const issue = existing ? { id: existing.id, key: existing.key } : await createGxpIssue(
+      project, kind, `${kind}: ${agentId} validation`,
+      [`Agent: ${agentId}`, `Version: ${version.hash}`, `Run: ${run.id}`,
+        `Score: ${run.score.passed}/${run.score.total}`, `Risk: ${run.risk}`, ...details],
+      [label, `gxp-agent-${agentId.toLowerCase()}`, `gxp-risk-${run.risk}`],
+    );
+    return putOnce(key, issue);
+  });
+}
+
+export async function fileRunDeviation(project: string, agent: string, id: string) {
+  await requireProjectAdmin(project);
+  const stored = await getRun(project, agent, id);
+  if (stored.run.score.passed === stored.run.score.total) throw new Error('This run has no failures');
+  return ensureRunIssue(project, stored, 'Deviation');
 }
 
 export async function reviewRun(project: string, agent: string, id: string) {
@@ -176,12 +257,39 @@ export async function reviewRun(project: string, agent: string, id: string) {
   };
 }
 
-export async function publish(project: string, agent: string, id: string, spaceId: string) {
-  const { storageXhtml, signature } = await getReport(project, agent, id);
-  if (!signature) throw new Error('QA approval is required before publishing');
-  const key = `report:${project}:${agent}:${id}:${spaceId}`;
-  const published = await kvs.get<{ id: string }>(key);
-  if (published) return published;
-  const { id: pageId } = await publishReport(spaceId, `Validation report ${project} ${agent} ${id}`, storageXhtml);
-  return putOnce(key, { id: pageId });
+export async function publish(project: string, agent: string, id: string, spaceId?: string) {
+  await requireProjectAdmin(project);
+  const saved = await readSavedReport(project, agent, id);
+  const evidence = saved?.evidence ?? await reportData(project, agent, id);
+  if (!evidence.signature) throw new Error('QA approval is required before publishing');
+  const storageXhtml = renderReport(evidence);
+  if (spaceId) {
+    const key = `report:${project}:${agent}:${id}:${spaceId}`;
+    const previous = await kvs.get<{ id: string }>(key);
+    if (previous) return { destination: 'confluence' as const, ...previous };
+    if (await confluenceAvailable()) {
+      return withStorageLock(`lock:${key}`, async () => {
+        const existing = await kvs.get<{ id: string }>(key);
+        const page = existing ?? await putOnce(key, await publishReport(
+          spaceId, `Validation report ${project} ${agent} ${id}`, storageXhtml,
+        ));
+        return { destination: 'confluence' as const, ...page };
+      });
+    }
+  }
+
+  const key = jiraReportKey(project, agent, id);
+  return withStorageLock(`lock:${key}`, async () => {
+    // Save the signed snapshot before making Jira writes so an incomplete delivery can be retried.
+    const report = await putOnce<JiraReport>(key, { evidence });
+    if (report.attachmentId) {
+      return { destination: 'jira' as const, id, issueKey: report.issueKey!, attachmentId: report.attachmentId };
+    }
+    const change = await ensureRunIssue(project, {
+      agentId: agent, run: evidence.run, version: evidence.version,
+    }, 'Change Control');
+    const delivery = await attachReport(project, change.id, id, storageXhtml);
+    await kvs.set<JiraReport>(key, { ...report, ...delivery });
+    return { destination: 'jira' as const, id, ...delivery };
+  });
 }

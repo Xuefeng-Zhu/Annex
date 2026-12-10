@@ -6,6 +6,9 @@ const fake = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireVisible: vi.fn(),
   publishReport: vi.fn(),
+  confluenceAvailable: vi.fn(),
+  createGxpIssue: vi.fn(),
+  attachReport: vi.fn(),
 }));
 
 vi.mock('@forge/kvs', () => ({
@@ -33,14 +36,20 @@ vi.mock('../src/jira-sample', () => ({
     issueKeys: Object.fromEntries(generateSample().tickets.map(({ key }) => [key, key])),
   }),
 }));
-vi.mock('../src/confluence', () => ({ publishReport: fake.publishReport }));
+vi.mock('../src/confluence', () => ({
+  publishReport: fake.publishReport, confluenceAvailable: fake.confluenceAvailable,
+}));
+vi.mock('../src/jira-work', () => ({
+  createGxpIssue: fake.createGxpIssue, attachReport: fake.attachReport,
+}));
 vi.mock('../src/jira', () => ({
   requireProjectAdmin: fake.requireAdmin,
   requireVisibleIssues: fake.requireVisible,
+  searchIssues: async () => [],
   readResolvedTickets: async () => generateSample().tickets,
 }));
 
-import { approve, getReport, getStatus, loadSample, projectDashboard, publish, replay } from '../src/validation-store';
+import { approve, getReport, getStatus, loadSample, projectDashboard, publish, readJiraReport, replay } from '../src/validation-store';
 
 describe('validation workflow with mocked Forge storage and product APIs', () => {
   beforeEach(() => {
@@ -48,6 +57,9 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     fake.requireAdmin.mockReset().mockResolvedValue(undefined);
     fake.requireVisible.mockReset().mockResolvedValue(undefined);
     fake.publishReport.mockReset().mockResolvedValue({ id: '321' });
+    fake.confluenceAvailable.mockReset().mockResolvedValue(true);
+    fake.createGxpIssue.mockReset().mockResolvedValue({ id: '123', key: 'DEV-41' });
+    fake.attachReport.mockReset().mockResolvedValue({ issueKey: 'DEV-41', attachmentId: '1234' });
   });
 
   test('keeps the sample candidate unvalidated until QA signs and reuses a published page', async () => {
@@ -69,10 +81,28 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     expect(await getStatus('DEV', sampleAgentId)).toMatchObject({
       status: 'validated', validatedVersion: candidate.versionHash,
     });
-    expect(await publish('DEV', sampleAgentId, candidate.runId, '123')).toEqual({ id: '321' });
-    expect(await publish('DEV', sampleAgentId, candidate.runId, '123')).toEqual({ id: '321' });
+    expect(await publish('DEV', sampleAgentId, candidate.runId, '123')).toEqual({ destination: 'confluence', id: '321' });
+    expect(await publish('DEV', sampleAgentId, candidate.runId, '123')).toEqual({ destination: 'confluence', id: '321' });
     expect(fake.publishReport).toHaveBeenCalledOnce();
     expect(fake.publishReport.mock.calls[0][2]).toContain(signature.runHash);
+  });
+
+  test('preserves the signed Jira report when delivery fails and retries it without another change', async () => {
+    await loadSample('DEV', 'owner');
+    const { latest } = await getStatus('DEV', sampleAgentId);
+    const id = latest!.runId;
+    const signature = await approve('DEV', sampleAgentId, id, 'qa-account', 'Reviewed');
+    fake.confluenceAvailable.mockResolvedValue(false);
+    fake.attachReport.mockRejectedValueOnce(new Error('Attachment failed'));
+
+    await expect(publish('DEV', sampleAgentId, id, '123')).rejects.toThrow('Attachment failed');
+    expect(await readJiraReport('DEV', sampleAgentId, id)).toMatchObject({ evidence: { signature } });
+    const published = { destination: 'jira', id, issueKey: 'DEV-41', attachmentId: '1234' };
+    expect(await publish('DEV', sampleAgentId, id)).toEqual(published);
+    expect(await publish('DEV', sampleAgentId, id)).toEqual(published);
+    expect(fake.publishReport).not.toHaveBeenCalled();
+    expect(fake.createGxpIssue).toHaveBeenCalledOnce();
+    expect(fake.attachReport.mock.lastCall?.[3]).toContain(signature.runHash);
   });
 
   test('compares live agent replays against a signed baseline and checks source issue access', async () => {
