@@ -16,6 +16,7 @@ async function jira<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+async function main() {
 const tickets = generateSample().tickets;
 const existing = await jira<{ issues: { key: string; fields: { labels: string[] } }[] }>('/search/jql', {
   method: 'POST', body: JSON.stringify({ jql: `project = "${project}" AND labels = "${sampleLabel}"`, fields: ['labels'], maxResults: 100 }),
@@ -50,3 +51,5 @@ for (const issue of all.issues) {
   done++;
 }
 console.log(`sample issues ${all.issues.length}, done ${done}`);
+}
+main().catch((e) => { console.error(e); process.exit(1); });
