@@ -3,7 +3,7 @@ import { Box, Button, EmptyState, Heading, Inline, Label, Lozenge, SectionMessag
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
-import { cardStyle, EvidenceTable, Hash, IssueLink, QaStatus, RiskStatus, showValue } from './evidence-table';
+import { cardStyle, EvidenceTable, formatScore, Hash, IssueLink, points, QaStatus, RiskStatus, showValue } from './evidence-table';
 
 const invoke = makeInvoke<UiResolvers>();
 type Dashboard = Awaited<ReturnType<UiResolvers['dashboard']>>;
@@ -28,13 +28,28 @@ function ReportField({ label, children }: { label: string; children: ReactNode }
 }
 
 function Report({ report }: { report: StoredReport }) {
-  const { agentName, run, version, comparison, signature } = report.evidence;
+  const { agentName, run, version, comparison, comparisonBasis, signature, decision } = report.evidence;
   return <Stack space="space.150">
     <Heading size="medium">Validation report for {agentName}</Heading>
+    {agentName === 'annex-live' && <Text>Live inference on synthetic playground cases.</Text>}
+    {agentName === 'gxp-triage' && <Text>Synthetic GxP sample with preset outputs and simulated change history.</Text>}
+    {!report.attachmentId && <SectionMessage appearance="warning">The latest decision needs a new Jira attachment.</SectionMessage>}
     {report.issueKey && <ReportField label="Change Control"><IssueLink issue={report.issueKey} /></ReportField>}
+    <ReportSection title="Release decision">
+      {decision ? <>
+        <QaStatus decision={decision} />
+        {decision.blockers.map((reason) => <Text key={reason}>{reason}</Text>)}
+        {decision.release && <>
+          <ReportField label="Decision by">{decision.release.accountId}</ReportField>
+          <ReportField label="Decision time">{decision.release.signedAt}</ReportField>
+          <ReportField label="Reason">{decision.release.reason}</ReportField>
+        </>}
+      </> : <Text>Legacy record. No release authorization recorded.</Text>}
+    </ReportSection>
     <ReportSection title="IQ · Installation Qualification">
       <ReportField label="Configuration hash"><Hash value={version.hash} /></ReportField>
       <ReportField label="Captured">{version.createdAt}</ReportField>
+      <ReportField label="Instructions">{version.config.instructions}</ReportField>
       <ReportField label="Model">{version.config.model}</ReportField>
       <ReportField label="Actions">{version.config.actions.join(', ') || 'None'}</ReportField>
       <ReportField label="Versioned knowledge">{showValue(version.config.knowledge)}</ReportField>
@@ -43,28 +58,27 @@ function Report({ report }: { report: StoredReport }) {
     <ReportSection title="OQ · Operational Qualification">
       <ReportField label="Run"><Hash value={run.id} /></ReportField>
       <ReportField label="Executed">{run.createdAt}</ReportField>
-      <ReportField label="Cases passed">{`${run.score.passed}/${run.score.total} (${run.score.percent}%)`}</ReportField>
+      <ReportField label="Cases passed">{formatScore(run.score)}</ReportField>
       <ReportField label="Risk"><RiskStatus risk={run.risk} /></ReportField>
       {comparison && <>
-        <ReportField label="Baseline version"><Hash value={comparison.previousVersion} /></ReportField>
+        <ReportField label={comparisonBasis ?? 'Comparison version'}><Hash value={comparison.previousVersion} /></ReportField>
         <ReportField label="Change">
-          {`${comparison.regressions.length} regressions · ${comparison.fixes.length} fixes · ${comparison.deltaPercentagePoints} percentage points`}
+          {`${comparison.regressions.length} regressions · ${comparison.fixes.length} fixes · ${points(comparison.deltaPercentagePoints)}`}
         </ReportField>
         <ReportField label="Regressed cases">{comparison.regressions.map(({ caseId }) => caseId).join(', ') || 'None'}</ReportField>
         <ReportField label="Fixed cases">{comparison.fixes.map(({ caseId }) => caseId).join(', ') || 'None'}</ReportField>
       </>}
     </ReportSection>
     <ReportSection title="PQ · Performance Qualification">
-      <ReportField label="Resolved-ticket suite"><Hash value={run.suiteHash} /></ReportField>
+      <ReportField label="Frozen suite"><Hash value={run.suiteHash} /></ReportField>
       <Heading size="small">Trace matrix</Heading>
       <EvidenceTable label="Trace matrix" columns={['Issue', 'Requirement', 'Expected', 'Actual', 'Result', 'Evidence']}
         rows={run.cases.flatMap(({ caseId, fields }) => fields.map(({ field, expected, actual, passed, evidence }) => ({
-          key: `${caseId}:${field}`, values: [<IssueLink issue={caseId} />, field, expected, showValue(actual),
+          key: `${caseId}:${field}`, values: [<IssueLink issue={caseId} agentId={agentName} />, field, expected, showValue(actual),
             <Lozenge appearance={passed ? 'success' : 'removed'}>{passed ? 'Pass' : 'Fail'}</Lozenge>, evidence],
         })))} />
     </ReportSection>
-    <ReportSection title="QA signature">
-      <QaStatus signed={Boolean(signature)} />
+    <ReportSection title="Evidence review">
       {signature && <>
         <ReportField label="Reviewer">{signature.accountId}</ReportField>
         <ReportField label="Signed on">{signature.signedAt}</ReportField>
@@ -76,7 +90,7 @@ function Report({ report }: { report: StoredReport }) {
   </Stack>;
 }
 
-export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; onPublished: (runId: string) => void }) {
+export function ReportsScreen({ runs }: { runs: Dashboard['runs'] }) {
   const [reports, setReports] = useState<Reports>([]);
   const [selected, setSelected] = useState<StoredReport>();
   const [confluence, setConfluence] = useState(false);
@@ -113,7 +127,6 @@ export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; 
     void perform(async () => {
       try {
         const result = await invoke('publish', { ...selection, spaceId });
-        onPublished(selection.runId);
         if (result.destination === 'jira') {
           setSelected(await invoke('report', selection));
           setNotice(`Stored the report and attached it to ${result.issueKey}.`);
@@ -139,13 +152,14 @@ export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; 
     </>}
     {!runs.some(({ signature }) => signature) && reports.length === 0 ? <Box xcss={cardStyle}>
       <EmptyState header="No signed runs yet" width="wide"
-        description="Open the Runs tab, review the v2 run and sign it as QA. Its IQ/OQ/PQ report then appears here, ready to attach to the change-control issue." />
+        description="Review a run and sign its evidence in Runs. A report can document a blocked release." />
     </Box> : <>
-    <Heading size="small">Signed runs</Heading>
-    <EvidenceTable label="Signed runs ready to publish" columns={['Agent', 'Run', 'QA signed', 'Publish']}
+    <Heading size="small">Signed evidence</Heading>
+    <Text>Saving a report records the current decision. A signature alone grants no release authority.</Text>
+    <EvidenceTable label="Signed runs ready to publish" columns={['Agent', 'Run', 'Release', 'Publish']}
       empty="Sign a validation run in Runs to publish its report."
-      rows={runs.flatMap(({ agentId, runId, signature }) => signature ? [{
-        key: runId, values: [agentId, <Hash value={runId} />, <Stack space="space.050"><QaStatus signed /><Text>{signature.signedAt}</Text></Stack>,
+      rows={runs.flatMap(({ agentId, runId, signature, decision }) => signature ? [{
+        key: `${agentId}:${runId}`, values: [agentId, <Hash value={runId} />, <Stack space="space.050"><QaStatus decision={decision} /><Text>Reviewed {signature.signedAt}</Text></Stack>,
           <Inline space="space.100" shouldWrap>
             <Button isDisabled={busy} onClick={() => publish({ agentId, runId })}>Save to Jira</Button>
             {confluence && <Button isDisabled={busy || !space.trim()}
@@ -157,10 +171,10 @@ export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; 
     <EvidenceTable label="Stored Jira validation reports" columns={['Agent', 'Run', 'Change Control', 'Report']}
       empty="No reports stored in this project."
       rows={reports.map(({ agentId, runId, issueKey, attachmentId }) => ({
-        key: runId, values: [agentId, <Hash value={runId} />, issueKey ? <IssueLink issue={issueKey} /> : <Lozenge appearance="moved">Attachment pending</Lozenge>,
+        key: `${agentId}:${runId}`, values: [agentId, <Hash value={runId} />, issueKey ? <IssueLink issue={issueKey} /> : <Lozenge appearance="moved">Attachment pending</Lozenge>,
           <Inline space="space.100" shouldWrap>
             <Button isDisabled={busy} onClick={() => openReport({ agentId, runId })}>View report</Button>
-            {!attachmentId && <Button isDisabled={busy} onClick={() => publish({ agentId, runId })}>Retry attachment</Button>}
+            {!attachmentId && <Button isDisabled={busy} onClick={() => publish({ agentId, runId })}>Attach current report</Button>}
           </Inline>],
       }))} />
       </>}

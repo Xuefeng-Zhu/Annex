@@ -20,7 +20,8 @@ export function EvidenceTable({ label, columns, rows, empty = 'No evidence to di
   />;
 }
 
-export function IssueLink({ issue }: { issue: string }) {
+export function IssueLink({ issue, agentId }: { issue: string; agentId?: string }) {
+  if (agentId === 'annex-live') return <Text>{issue}</Text>;
   return <Link href={`/browse/${issue}`}>{issue}</Link>;
 }
 
@@ -50,8 +51,24 @@ export function RiskStatus({ risk }: {
   </Lozenge>;
 }
 
-export function QaStatus({ signed }: { signed: boolean }) {
-  return <Lozenge appearance={signed ? 'success' : 'moved'}>{signed ? 'Signed' : 'Pending'}</Lozenge>;
+export type Dashboard = Awaited<ReturnType<UiResolvers['dashboard']>>;
+export type Run = Dashboard['runs'][number];
+export type Review = Awaited<ReturnType<UiResolvers['review']>>;
+
+export function formatScore(score: Run['score']) {
+  return `${score.passed}/${score.total} (${Number(score.percent.toFixed(1))}%)`;
+}
+
+export function points(delta: number) {
+  return `${delta > 0 ? '+' : ''}${Number(delta.toFixed(1))} percentage points`;
+}
+
+// The service owns every release decision. A signature only attests to reviewing evidence.
+export function QaStatus({ decision }: { decision: Run['decision'] }) {
+  const appearance = {
+    'Pending Review': 'inprogress', 'Changes Required': 'moved', Rejected: 'removed', Approved: 'success',
+  } satisfies Record<Run['decision']['status'], LozengeProps['appearance']>;
+  return <Lozenge appearance={appearance[decision.status]}>{decision.status}</Lozenge>;
 }
 
 type ClaimStatusValue = Awaited<ReturnType<UiResolvers['projectClaims']>>['verification'][number]['status'];

@@ -1,9 +1,14 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { getAgentStatus, getValidationReport } from '../src/actions';
+import { buildSuite } from '../src/core/validation';
 import { generateSample, sampleAgentId } from '../src/core/sample';
 
 const fake = vi.hoisted(() => ({
   data: new Map<string, unknown>(),
   requireAdmin: vi.fn(),
+  requireReleaseAdmin: vi.fn(),
+  stale: false,
+  verifyIssue: vi.fn(),
   requireVisible: vi.fn(),
   publishReport: vi.fn(),
   confluenceAvailable: vi.fn(),
@@ -19,11 +24,18 @@ vi.mock('@forge/kvs', () => ({
       fake.data.set(key, value);
     },
     delete: async (key: string) => { fake.data.delete(key); },
+    transact: () => {
+      const writes = new Map<string, unknown>();
+      return {
+        set(key: string, value: unknown) { writes.set(key, value); return this; },
+        async execute() { for (const [key, value] of writes) fake.data.set(key, value); },
+      };
+    },
     query: () => ({
       where: (_field: string, prefix: string) => ({
         limit: () => ({
           getMany: async () => ({
-            results: [...fake.data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
+            results: fake.stale && prefix.startsWith('run:') ? [] : [...fake.data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
           }),
         }),
       }),
@@ -43,18 +55,26 @@ vi.mock('../src/confluence', () => ({
 vi.mock('../src/jira-work', () => ({
   createGxpIssue: fake.createGxpIssue, attachReport: fake.attachReport,
 }));
+vi.mock('../src/claim-store', () => ({ verifyIssueAsUser: fake.verifyIssue }));
 vi.mock('../src/jira', () => ({
+  requireReleaseAdmin: fake.requireReleaseAdmin,
   requireProjectAdmin: fake.requireAdmin,
   requireVisibleIssues: fake.requireVisible,
   searchIssues: async () => [],
-  readResolvedTickets: async () => generateSample().tickets,
+  readResolvedTickets: async () => generateSample().tickets.map((t, i) => ({ ...t, issueId: String(i + 1) })),
 }));
 
-import { approve, fileRunDeviation, getReport, getStatus, loadSample, projectDashboard, publish,
+import { approve, decideRelease, fileRunDeviation, getReport, getStatus, listJiraReports, liveAgentId,
+  loadSample, projectDashboard, publish, reviewRun, saveLiveRuns,
   readJiraReport, replay, resetSample } from '../src/validation-store';
 
 describe('validation workflow with mocked Forge storage and product APIs', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   beforeEach(() => {
+    fake.stale = false;
+    fake.requireReleaseAdmin.mockReset().mockResolvedValue(undefined);
+    fake.verifyIssue.mockReset();
     fake.data.clear();
     fake.requireAdmin.mockReset().mockResolvedValue(undefined);
     fake.requireVisible.mockReset().mockResolvedValue(undefined);
@@ -64,7 +84,7 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     fake.attachReport.mockReset().mockResolvedValue({ issueKey: 'DEV-41', attachmentId: '1234' });
   });
 
-  test('keeps the sample candidate unvalidated until QA signs and reuses a published page', async () => {
+  test('keeps the failed fixture blocked after review and reuses an unchanged report', async () => {
     await loadSample('DEV', 'owner-account');
     await loadSample('DEV', 'another-account');
     const dashboard = await projectDashboard('DEV');
@@ -72,21 +92,27 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     expect([baseline.score.passed, candidate.score.passed]).toEqual([38, 29]);
     expect(candidate.owner).toBe('owner-account');
     expect(await getStatus('DEV', sampleAgentId)).toMatchObject({
-      status: 'unvalidated', validatedVersion: baseline.versionHash,
+      status: 'Changes Required', validatedVersion: null,
+      latest: { comparisonBasis: 'Fixture reference', decision: { unresolvedClaims: 2 } },
     });
-    await expect(publish('DEV', sampleAgentId, candidate.runId, '123')).rejects.toThrow('QA approval');
+    await expect(publish('DEV', sampleAgentId, candidate.runId, '123')).rejects.toThrow('QA evidence review');
     expect(fake.publishReport).not.toHaveBeenCalled();
 
     const signature = await approve('DEV', sampleAgentId, candidate.runId, 'qa-account', 'Reviewed evidence');
     expect(signature.accountId).toBe('qa-account');
     expect(await approve('DEV', sampleAgentId, candidate.runId, 'other', 'Repeated approval')).toEqual(signature);
     expect(await getStatus('DEV', sampleAgentId)).toMatchObject({
-      status: 'validated', validatedVersion: candidate.versionHash,
+      status: 'Changes Required', validatedVersion: null,
+      latest: { decision: { release: null }, signature },
     });
+    await expect(decideRelease('DEV', sampleAgentId, candidate.runId, 'qa-account', 'Promote', 'Approved'))
+      .rejects.toThrow('Release blocked');
     expect(await publish('DEV', sampleAgentId, candidate.runId, '123')).toEqual({ destination: 'confluence', id: '321' });
     expect(await publish('DEV', sampleAgentId, candidate.runId, '123')).toEqual({ destination: 'confluence', id: '321' });
     expect(fake.publishReport).toHaveBeenCalledOnce();
     expect(fake.publishReport.mock.calls[0][2]).toContain(signature.runHash);
+    expect(fake.publishReport.mock.calls[0][2]).toContain('Changes Required');
+    expect(fake.publishReport.mock.calls[0][2]).toContain('Release withheld');
   });
 
   test('preserves the signed Jira report when delivery fails and retries it without another change', async () => {
@@ -123,14 +149,23 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     );
   });
 
-  test('compares live agent replays against a signed baseline and checks source issue access', async () => {
+  test('compares uploads against the approved baseline through same-millisecond writes and stale queries', async () => {
     const sample = generateSample();
-    const previous = await replay('DEV', 'external-agent', 'owner', sample.version1.config, sample.outputs1);
-    await approve('DEV', 'external-agent', previous.runId, 'qa-account', 'Approved baseline');
+    vi.useFakeTimers();
+    vi.setSystemTime('2026-12-09T05:00:00.000Z');
+    fake.stale = true;
+    const passing = Object.fromEntries(sample.tickets.map(({ key, outcome }) => [key, outcome]));
+    const previous = await replay('DEV', 'external-agent', 'owner', sample.version1.config, passing);
+    await approve('DEV', 'external-agent', previous.runId, 'qa-account', 'Reviewed baseline');
+    await decideRelease('DEV', 'external-agent', previous.runId, 'qa-account', 'All fields verified', 'Approved');
     const current = await replay('DEV', 'external-agent', 'owner', sample.version2.config, sample.outputs2);
-    expect(current).toMatchObject({ regressions: 9, fixes: 0, delta: -22.5, risk: 'high' });
+    expect(current).toMatchObject({ regressions: 11, fixes: 0, delta: -27.5, risk: 'high' });
+    await approve('DEV', 'external-agent', current.runId, 'qa-account', 'Evidence reviewed');
+    const repeat = await replay('DEV', 'external-agent', 'owner', sample.version2.config, sample.outputs2);
+    expect(repeat.runId).not.toBe(current.runId);
+    expect(repeat.regressions).toBe(11);
     expect(await getStatus('DEV', 'external-agent')).toMatchObject({
-      status: 'unvalidated', validatedVersion: previous.versionHash,
+      status: 'Changes Required', validatedVersion: previous.versionHash, latest: { runId: repeat.runId },
     });
     fake.requireVisible.mockRejectedValueOnce(new Error('Source issue is restricted'));
     await expect(getReport('DEV', 'external-agent', current.runId)).rejects.toThrow('restricted');
@@ -143,5 +178,85 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     await expect(approve('DEV', sampleAgentId, latest!.runId, 'user', 'Review')).rejects.toThrow('administration');
     await expect(publish('DEV', sampleAgentId, latest!.runId, '123')).rejects.toThrow('administration');
     expect(fake.publishReport).not.toHaveBeenCalled();
+  });
+  test('dashboard, review, shared Rovo/MCP actions, saved report and Jira attachment agree after rejection', async () => {
+    await loadSample('DEV', 'owner');
+    const { latest } = await getStatus('DEV', sampleAgentId);
+    const id = latest!.runId;
+    await approve('DEV', sampleAgentId, id, 'reviewer', 'Reviewed the gaps');
+    await publish('DEV', sampleAgentId, id);
+    const decision = await decideRelease('DEV', sampleAgentId, id, 'owner', 'Investigate patient impact', 'Rejected');
+    expect(decision).toMatchObject({ status: 'Rejected', release: { accountId: 'owner', choice: 'Rejected' } });
+    const args = { projectKey: 'DEV', agentId: sampleAgentId, runId: id };
+    expect((await getAgentStatus(args)).status).toBe('Rejected');
+    expect((await getValidationReport(args)).decision).toEqual(decision);
+    expect((await projectDashboard('DEV')).sample!.runs[1].decision).toEqual(decision);
+    expect((await reviewRun('DEV', sampleAgentId, id)).decision).toEqual(decision);
+    expect((await readJiraReport('DEV', sampleAgentId, id)).evidence.decision).toEqual(decision);
+    expect((await listJiraReports('DEV'))[0].attachmentId).toBeUndefined();
+    await publish('DEV', sampleAgentId, id);
+    expect(fake.attachReport.mock.calls[0][2]).not.toBe(fake.attachReport.mock.calls[1][2]);
+    expect(fake.attachReport.mock.calls[1][3]).toContain('Investigate patient impact');
+    expect(fake.attachReport.mock.calls[1][3]).toContain('Rejected');
+    expect((await listJiraReports('DEV'))[0].attachmentId).toBe('1234');
+    await expect(decideRelease('DEV', sampleAgentId, id, 'other', 'Override', 'Approved')).rejects.toThrow('final');
+  });
+
+  test('only a separate administrator can approve clean runs, after a distinct evidence signature', async () => {
+    const sample = generateSample();
+    const suite = buildSuite(sample.tickets.slice(0, 1));
+    const config = sample.version1.config;
+    const outputs = { 'DEV-1': sample.tickets[0].outcome };
+    const [{ run }, second] = await saveLiveRuns('DEV', 'owner', suite, [
+      { config, outputs }, { config: sample.version2.config, outputs: {} },
+    ]);
+    expect(second.comparisonBasis).toBe('Playground reference');
+    expect(second.comparison?.regressions).toHaveLength(1);
+    const decide = (actor: string) => decideRelease('DEV', liveAgentId, run.id, actor, 'Clean results', 'Approved');
+    await expect(decide('admin')).rejects.toThrow('Sign the evidence');
+    await approve('DEV', liveAgentId, run.id, 'owner', 'Checked');
+    expect((await reviewRun('DEV', liveAgentId, run.id)).decision.status).toBe('Pending Review');
+    await expect(decide('owner')).rejects.toThrow('independent');
+    fake.requireReleaseAdmin.mockRejectedValueOnce(new Error('Administrator required'));
+    await expect(decide('editor')).rejects.toThrow('Administrator');
+    expect(await decide('admin')).toMatchObject({ status: 'Approved', blockers: [] });
+    const status = await getStatus('DEV', liveAgentId);
+    expect(status).toMatchObject({ status: 'Changes Required', approvedRunId: run.id, latest: { runId: second.run.id } });
+    expect((await getReport('DEV', liveAgentId, run.id)).storageXhtml).toContain('Release approved.');
+    expect(fake.requireVisible).not.toHaveBeenCalled();
+    await expect(replay('DEV', liveAgentId, 'owner', config, outputs)).rejects.toThrow('reserved');
+  });
+
+  test('unresolved claim alone blocks passing scores, including new claims discovered before approval', async () => {
+    const sample = generateSample();
+    const passing = Object.fromEntries(sample.tickets.map(({ key, outcome }) => [key, outcome]));
+    const agent = 'external';
+    const clean = await replay('DEV', agent, 'owner', sample.version1.config, passing);
+    const claim = { ...sample.claims[0], agentId: agent };
+    fake.data.set('claim:1:example', claim);
+    fake.verifyIssue.mockResolvedValue({ claims: [claim], verification: [] });
+    await approve('DEV', agent, clean.runId, 'qa', 'Checked');
+    await expect(decideRelease('DEV', agent, clean.runId, 'qa', 'All good', 'Approved'))
+      .rejects.toThrow('New unresolved claims');
+    expect((await getStatus('DEV', agent)).status).toBe('Changes Required');
+    expect((await getReport('DEV', agent, clean.runId)).decision.unresolvedClaims).toBe(1);
+    const current = await replay('DEV', agent, 'owner', sample.version1.config, passing);
+    expect(current.decision).toMatchObject({ status: 'Changes Required', unresolvedClaims: 1 });
+    await approve('DEV', agent, current.runId, 'qa', 'Checked');
+    await expect(decideRelease('DEV', agent, current.runId, 'qa', 'All good', 'Approved'))
+      .rejects.toThrow('unresolved claim');
+    expect((await getStatus('DEV', agent)).validatedVersion).toBeNull();
+  });
+
+  test('legacy evidence lacking claim results cannot become a baseline', async () => {
+    const sample = generateSample();
+    const passing = Object.fromEntries(sample.tickets.map(({ key, outcome }) => [key, outcome]));
+    const first = await replay('DEV', 'external', 'owner', sample.version1.config, passing);
+    await approve('DEV', 'external', first.runId, 'qa', 'Legacy approval');
+    const record = fake.data.get(`run:DEV:external:${first.runId}`) as { unresolvedClaims?: number };
+    delete record.unresolvedClaims;
+    expect(await getStatus('DEV', 'external')).toMatchObject({ status: 'Changes Required', validatedVersion: null });
+    await expect(decideRelease('DEV', 'external', first.runId, 'admin', 'Override', 'Approved'))
+      .rejects.toThrow('Claim checks unavailable');
   });
 });

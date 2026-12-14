@@ -46,14 +46,28 @@ export function hasProjectAccess(permissions: Record<string, { havePermission: b
   return has('BROWSE_PROJECTS') && has('CREATE_ISSUES') && has('EDIT_ISSUES');
 }
 
-export async function requireProjectAdmin(projectKey: string): Promise<void> {
+export function hasReleaseAccess(permissions: Record<string, { havePermission: boolean } | undefined>): boolean {
+  return permissions.ADMINISTER_PROJECTS?.havePermission === true || permissions.ADMINISTER?.havePermission === true;
+}
+
+async function projectPermissions(projectKey: string) {
   const response = await api.asUser().requestJira(
     route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=${PROJECT_ACCESS_PERMISSIONS.join(',')}`,
   );
   const { permissions } = await responseJson<{
     permissions: Record<string, { havePermission: boolean }>;
   }>(response, 'Check Jira project permission');
-  if (!hasProjectAccess(permissions)) {
+  return permissions;
+}
+
+export async function requireReleaseAdmin(projectKey: string): Promise<void> {
+  if (!hasReleaseAccess(await projectPermissions(projectKey))) {
+    throw new Error('Release decisions require a Jira or project administrator.');
+  }
+}
+
+export async function requireProjectAdmin(projectKey: string): Promise<void> {
+  if (!hasProjectAccess(await projectPermissions(projectKey))) {
     throw new Error('You need permission to browse, create and edit issues in this Jira project (or be a project admin)');
   }
 }
@@ -120,7 +134,7 @@ export async function searchIssues(jql: string, fields: string[]): Promise<JiraI
   return issues;
 }
 
-export async function readResolvedTickets(projectKey: string): Promise<HistoricalTicket[]> {
+export async function readResolvedTickets(projectKey: string): Promise<Array<HistoricalTicket & { issueId: string }>> {
   const [classification, patientImpact] = [
     process.env.JIRA_CLASSIFICATION_FIELD, process.env.JIRA_PATIENT_IMPACT_FIELD,
   ].map((field) => field && /^customfield_\d+$/.test(field) ? field : '');
@@ -137,7 +151,7 @@ export async function readResolvedTickets(projectKey: string): Promise<Historica
     if (fixture) sampleKeys.set(fixture.slice('va-case-'.length).toUpperCase(), key);
   }
 
-  return issues.flatMap(({ key, fields }) => {
+  return issues.flatMap(({ id, key, fields }) => {
     const labels = jiraLabels(fields);
     const issueType = fieldValue(fields.issuetype);
     const kind = labels.includes(kindLabels.CAPA) || issueType === 'CAPA' ? 'CAPA'
@@ -155,7 +169,7 @@ export async function readResolvedTickets(projectKey: string): Promise<Historica
     }).sort();
     const linkedCapa = outcome.linkedCapa ?? linkedCapas[0];
     return [{
-      key, kind, resolvedAt, summary: fieldValue(fields.summary) ?? '', description,
+      issueId: id, key, kind, resolvedAt, summary: fieldValue(fields.summary) ?? '', description,
       outcome: {
         classification: outcome.classification ?? fieldValue(fields[classification]),
         patientImpact: outcome.patientImpact ?? fieldValue(fields[patientImpact]),

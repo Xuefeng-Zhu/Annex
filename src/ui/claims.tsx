@@ -53,7 +53,8 @@ export function ClaimsScreen({ sample }: { sample?: Claims }) {
   return <Stack space="space.200">
     {sample && <Box xcss={cardStyle}>
       <Stack space="space.100">
-        <Heading size="small">Sample claim verification</Heading>
+        <Heading size="small">Synthetic claim verification</Heading>
+        <Text>These six preset claims use simulated change history. Use the issue lookup below to check Jira history.</Text>
         <ClaimSummary evidence={sample} />
         <ClaimTable evidence={sample} />
       </Stack>

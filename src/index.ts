@@ -1,7 +1,9 @@
 import { makeResolver } from '@forge/resolver';
 import { verifyIssueAsUser } from './claim-store';
 import { agentId, issueKey, projectKey, requireAccount, runId, spaceId, text } from './input';
-import { approve, fileRunDeviation, listJiraReports, loadSample, projectConfluenceAvailable,
+import { liveCompare } from './live';
+import type { LiveRequest, LiveResult } from './live-contract';
+import { approve, decideRelease, fileRunDeviation, listJiraReports, loadSample, projectConfluenceAvailable,
   projectDashboard, publish, readJiraReport, resetSample, reviewRun } from './validation-store';
 
 type RunSelection = { agentId: string; runId: string };
@@ -12,6 +14,8 @@ export type UiResolvers = {
   loadSample: () => Promise<{ dashboard: Awaited<Dashboard>; sample: Awaited<ReturnType<typeof loadSample>> }>;
   resetSample: () => Promise<{ dashboard: Awaited<Dashboard>; sample: Awaited<ReturnType<typeof resetSample>> }>;
   review: (payload: RunSelection) => ReturnType<typeof reviewRun>;
+  liveCompare: (payload: LiveRequest) => Promise<{ result: LiveResult; dashboard: Awaited<Dashboard> }>;
+  decideRelease: (payload: RunSelection & { reason: string; choice: 'Approved' | 'Rejected' }) => Dashboard;
   approve: (payload: RunSelection & { reason: string }) => Dashboard;
   publish: (payload: RunSelection & { spaceId?: string }) => ReturnType<typeof publish>;
   reports: () => ReturnType<typeof listJiraReports>;
@@ -40,10 +44,24 @@ export const handler = makeResolver<UiResolvers>({
   review: ({ payload, context }) =>
     reviewRun(projectKey(context.extension?.project?.key), agentId(payload.agentId), runId(payload.runId)),
 
+  liveCompare: async ({ context, payload }) => {
+    const project = projectKey(context.extension?.project?.key);
+    const result = await liveCompare(project, requireAccount(context.accountId), payload);
+    return { result, dashboard: await projectDashboard(project) };
+  },
+
+  decideRelease: async ({ context, payload }) => {
+    const project = projectKey(context.extension?.project?.key);
+    if (payload.choice !== 'Approved' && payload.choice !== 'Rejected') throw new Error('Choose a release decision.');
+    await decideRelease(project, agentId(payload.agentId), runId(payload.runId),
+      requireAccount(context.accountId), text(payload.reason, 'Release reason', 1000), payload.choice);
+    return projectDashboard(project);
+  },
+
   approve: async ({ payload, context }) => {
     const project = projectKey(context.extension?.project?.key);
     await approve(project, agentId(payload.agentId), runId(payload.runId),
-      requireAccount(context.accountId), text(payload.reason, 'Approval reason', 1000));
+      requireAccount(context.accountId), text(payload.reason, 'Evidence review reason', 1000));
     return projectDashboard(project);
   },
 

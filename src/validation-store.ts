@@ -1,25 +1,39 @@
 import { kvs } from '@forge/kvs';
+import { verifyIssueAsUser } from './claim-store';
+import type { ActionClaim } from './core/claims';
+import { releaseDecision, reviewHash, type ComparisonBasis, type ReleaseChoice,
+  type ReleaseDecision, type ReleaseRecord } from './core/decision';
 import { confluenceAvailable, publishReport } from './confluence';
 import { renderReport, type ReportData } from './core/report';
 import { runSample, sampleAgentId } from './core/sample';
 import { signRun, type SignatureRecord } from './core/signature';
-import { buildSuite, compareRuns, runValidation, type RunComparison, type ValidationRun } from './core/validation';
+import { buildSuite, compareRuns, runValidation, type RunComparison, type ValidationRun, type ValidationSuite } from './core/validation';
 import { createAgentVersion, sha256, sortKeys, type AgentConfig, type AgentVersion } from './core/version';
-import { readResolvedTickets, requireProjectAdmin, requireVisibleIssues, searchIssues } from './jira';
+import { readResolvedTickets, requireProjectAdmin, requireReleaseAdmin, requireVisibleIssues, searchIssues } from './jira';
 import { deleteSampleIssues, seedSampleIssues } from './jira-sample';
 import { attachReport, createGxpIssue, type CreatedIssue } from './jira-work';
 import { listByPrefix, putOnce, withStorageLock } from './storage';
 
-interface StoredRun {
+export const liveAgentId = 'annex-live';
+
+export interface StoredRun {
   agentId: string;
   owner: string;
   version: AgentVersion;
   run: ValidationRun;
   comparison?: RunComparison;
+  comparisonBasis?: ComparisonBasis;
+  unresolvedClaims?: number;
+  synthetic?: boolean;
+  sourceIssues?: Record<string, string>;
 }
 
 const runPrefix = (project: string, agent = '') => `run:${project}:${agent}${agent ? ':' : ''}`;
 const approvalKey = (project: string, agent: string, id: string) => `approval:${project}:${agent}:${id}`;
+const releaseKey = (project: string, agent: string, id: string) => `release:${project}:${agent}:${id}`;
+const holdKey = (project: string, agent: string, id: string) => `claim-hold:${project}:${agent}:${id}`;
+const headKey = (project: string, agent: string) => `run-head:${project}:${agent}`;
+const runLock = (project: string, agent: string) => `lock:runs:${project}:${agent}`;
 const sampleKey = (project: string) => `sample:${project}`;
 type SampleState = string | { owner: string; issueKeys: Record<string, string> };
 
@@ -35,27 +49,45 @@ function sampleRuns(state: Awaited<ReturnType<typeof readSample>>): StoredRun[] 
   if (!state) return [];
   const { sample, owner: sampleOwner } = state;
   return [
-    { agentId: sampleAgentId, owner: sampleOwner, version: sample.version1, run: sample.baseline },
+    { agentId: sampleAgentId, owner: sampleOwner, version: sample.version1, run: sample.baseline, unresolvedClaims: 0 },
     { agentId: sampleAgentId, owner: sampleOwner, version: sample.version2, run: sample.candidate,
-      comparison: sample.comparison },
+      comparison: sample.comparison, comparisonBasis: 'Fixture reference',
+      unresolvedClaims: sample.verification.filter(({ status }) => status !== 'matched').length },
   ];
 }
 
-async function getRun(project: string, agent: string, id: string): Promise<StoredRun> {
+// Caller must first check project access. This function checks issue-level visibility.
+export async function getRun(project: string, agent: string, id: string): Promise<StoredRun> {
   const stored = agent === sampleAgentId
     ? sampleRuns(await readSample(project)).find(({ run }) => run.id === id)
     : await kvs.get<StoredRun>(`${runPrefix(project, agent)}${id}`);
   if (!stored) throw new Error('Validation run not found');
-  if (agent !== sampleAgentId) await requireVisibleIssues(stored.run.cases.map(({ caseId }) => caseId));
+  if (agent !== sampleAgentId && !stored.synthetic) {
+    await requireVisibleIssues(stored.run.cases.map(({ caseId }) => caseId));
+  }
   return stored;
+}
+
+async function assessment(project: string, stored: StoredRun) {
+  const { agentId, run } = stored;
+  // The legacy key contains evidence review signatures only, never release authorization.
+  const [signature, release, hold] = await Promise.all([
+    kvs.get<SignatureRecord>(approvalKey(project, agentId, run.id)),
+    kvs.get<ReleaseRecord>(releaseKey(project, agentId, run.id)),
+    stored.sourceIssues ? kvs.get<number>(holdKey(project, agentId, run.id)) : undefined,
+  ]);
+  const unresolvedClaims = hold ?? stored.unresolvedClaims;
+  return { signature, unresolvedClaims, decision: releaseDecision({ ...stored, unresolvedClaims, signature, release }) };
 }
 
 async function summarize(project: string, stored: StoredRun) {
   const { agentId, owner, run, version, comparison } = stored;
-  const signature = await kvs.get<SignatureRecord>(approvalKey(project, agentId, run.id));
+  const { signature, decision } = await assessment(project, stored);
   return {
     agentId, owner, runId: run.id, versionHash: version.hash, createdAt: run.createdAt,
-    score: run.score, risk: run.risk, signature: signature ?? null,
+    score: run.score, risk: run.risk, signature: signature ?? null, decision,
+    comparisonBasis: stored.comparisonBasis ?? null, synthetic: !!stored.synthetic,
+    suiteHash: run.suiteHash,
     regressions: comparison?.regressions.length ?? 0, fixes: comparison?.fixes.length ?? 0,
     delta: comparison?.deltaPercentagePoints ?? null,
   };
@@ -86,6 +118,8 @@ export async function resetSample(project: string) {
 export async function projectDashboard(project: string) {
   await requireProjectAdmin(project);
   const stored = await listByPrefix<StoredRun>(runPrefix(project));
+  const agents = new Set([liveAgentId, ...stored.map((record) => record.agentId)]);
+  await Promise.all([...agents].map((agent) => includeRecent(project, agent, stored)));
   const state = await readSample(project);
   const samples = sampleRuns(state);
   return {
@@ -103,16 +137,28 @@ function newestFirst(a: StoredRun, b: StoredRun) {
   return sortKeys(b.run.createdAt, a.run.createdAt) || sortKeys(a.run.id, b.run.id);
 }
 
+// Prefix queries may lag writes. Always retrieve the recent IDs by strongly consistent direct keys.
+async function includeRecent(project: string, agent: string, records: StoredRun[]) {
+  const recent = await kvs.get<string[]>(headKey(project, agent)) ?? [];
+  for (const id of recent) {
+    if (records.some((r) => r.agentId === agent && r.run.id === id)) continue;
+    const record = await kvs.get<StoredRun>(`${runPrefix(project, agent)}${id}`);
+    if (!record) throw new Error('Recent validation evidence unavailable. Retry shortly.');
+    records.push(record);
+  }
+}
+
 async function agentRuns(project: string, agent: string) {
   const records = agent === sampleAgentId ? sampleRuns(await readSample(project))
     : await listByPrefix<StoredRun>(runPrefix(project, agent));
+  if (agent !== sampleAgentId) await includeRecent(project, agent, records);
   return records.sort(newestFirst);
 }
 
 async function validatedBaseline(project: string, records: StoredRun[], suiteHash?: string) {
   for (const record of records) {
     if (suiteHash && suiteHash !== record.run.suiteHash) continue;
-    if (await kvs.get<SignatureRecord>(approvalKey(project, record.agentId, record.run.id))) return record;
+    if ((await assessment(project, record)).decision.status === 'Approved') return record;
   }
   return undefined;
 }
@@ -122,45 +168,144 @@ export async function getStatus(project: string, agent: string) {
   const records = await agentRuns(project, agent);
   const current = records[0];
   const validated = await validatedBaseline(project, records, current?.run.suiteHash);
-  const baseline = validated ?? (agent === sampleAgentId ? records.at(-1) : undefined);
+  const latest = current ? await summarize(project, current) : null;
   return {
     agentId: agent,
-    status: current && validated?.run.id === current.run.id ? 'validated' : 'unvalidated',
-    validatedVersion: baseline?.version.hash ?? null,
-    latest: current ? await summarize(project, current) : null,
+    status: latest?.decision.status ?? 'Pending Review',
+    validatedVersion: validated?.version.hash ?? null,
+    approvedRunId: validated?.run.id ?? null,
+    latest,
   };
+}
+
+// Only source issues in this run and claims from this agent can block its release.
+// Include claims still waiting for evidence inside the reconciliation window.
+async function claimExceptions(project: string, agent: string, sourceIssues: Record<string, string>) {
+  let count = 0;
+  await Promise.all(Object.entries(sourceIssues).map(async ([key, issueId]) => {
+    const recorded = await listByPrefix<ActionClaim>(`claim:${issueId}:`);
+    if (!recorded.some((claim) => claim.agentId === agent)) return;
+    const { claims, verification } = await verifyIssueAsUser(key, project);
+    const relevant = claims.filter((claim) => claim.agentId === agent);
+    if (recorded.some((claim) => claim.agentId === agent && !relevant.some((r) => r.id === claim.id))) {
+      throw new Error('Claim evidence is still synchronizing. Retry shortly.');
+    }
+    for (const claim of relevant) {
+      if (!Object.keys(claim.changes).every((field) => verification.some((v) =>
+        v.status === 'matched' && v.claimId === claim.id && v.field === field))) count++;
+    }
+    count += verification.filter((v) => v.status === 'unclaimed-change'
+      && relevant.some(({ authorId }) => authorId === v.change.authorId)).length;
+  }));
+  return count;
+}
+
+type Trial = { config: AgentConfig; outputs: Record<string, unknown> };
+
+function gradeTrial(agentId: string, owner: string, suite: ValidationSuite, trial: Trial,
+  previous: StoredRun | undefined, reference: StoredRun | undefined, basis: ComparisonBasis,
+  unresolvedClaims: number, sourceIssues?: Record<string, string>): StoredRun {
+  // Millisecond timestamps are part of the run ID. Allocate monotonically while holding the agent lock.
+  const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.run.createdAt) + 1 : 0)).toISOString();
+  const version = createAgentVersion(trial.config, now, previous?.version);
+  const run = runValidation(suite, version.hash, trial.outputs, now);
+  const record: StoredRun = { agentId, owner, version, run, unresolvedClaims };
+  if (agentId === liveAgentId) record.synthetic = true;
+  if (sourceIssues) record.sourceIssues = sourceIssues;
+  if (reference) {
+    record.comparison = compareRuns(reference.run, run);
+    record.comparisonBasis = basis;
+  }
+  if (Buffer.byteLength(JSON.stringify(record)) > 200 * 1024) {
+    throw new Error('Run evidence exceeds the storage limit of 200 KiB');
+  }
+  return record;
+}
+
+async function saveBatch(project: string, agent: string, records: StoredRun[], prior: StoredRun[]) {
+  const transaction = kvs.transact();
+  for (const record of records) transaction.set(`${runPrefix(project, agent)}${record.run.id}`, record);
+  const ids = [...records.toReversed(), ...prior].slice(0, 8).map(({ run }) => run.id);
+  await transaction.set(headKey(project, agent), ids).execute();
+}
+
+// This entry point is internal to the server's synthetic runner. External uploads use replay().
+export async function saveLiveRuns(project: string, owner: string, suite: ValidationSuite, trials: Trial[]) {
+  await requireProjectAdmin(project);
+  if (!owner.trim() || !trials.length || trials.length > 2) throw new Error('Expected one or two live runs and an owner');
+  return withStorageLock(runLock(project, liveAgentId), async () => {
+    const history = await agentRuns(project, liveAgentId);
+    const baseline = await validatedBaseline(project, history, suite.hash);
+    const records: StoredRun[] = [];
+    for (const trial of trials) {
+      const reference = records[0] ?? baseline;
+      records.push(gradeTrial(liveAgentId, owner, suite, trial, records.at(-1) ?? history[0], reference,
+        records.length ? 'Playground reference' : 'Approved baseline', 0));
+    }
+    await saveBatch(project, liveAgentId, records, history);
+    return records;
+  });
 }
 
 export async function replay(
   project: string, agent: string, owner: string, config: AgentConfig, outputs: Record<string, unknown>,
 ) {
   await requireProjectAdmin(project);
-  if (agent === sampleAgentId) throw new Error('Choose an agent ID other than the reserved sample ID');
-  const records = await agentRuns(project, agent);
-  const suite = buildSuite(await readResolvedTickets(project));
-  const baseline = await validatedBaseline(project, records, suite.hash);
-  if (baseline) await requireVisibleIssues(baseline.run.cases.map(({ caseId }) => caseId));
-  const now = new Date().toISOString();
-  const version = createAgentVersion(config, now, records[0]?.version);
-  const run = runValidation(suite, version.hash, outputs, now);
-  const record: StoredRun = { agentId: agent, owner, version, run };
-  if (baseline) record.comparison = compareRuns(baseline.run, run);
-  if (Buffer.byteLength(JSON.stringify(record)) > 200 * 1024) {
-    throw new Error('Run evidence exceeds the Phase 1 storage limit of 200 KiB');
-  }
-  if (records[0] && records[0].version.hash !== version.hash) {
-    await ensureRunIssue(project, record, 'Change Control');
-  }
-  await putOnce(`${runPrefix(project, agent)}${run.id}`, record);
-  return summarize(project, record);
+  if (agent === sampleAgentId || agent === liveAgentId) throw new Error('Choose an agent ID other than a reserved ID');
+  const tickets = await readResolvedTickets(project);
+  const suite = buildSuite(tickets);
+  const sourceIssues = Object.fromEntries(tickets.map(({ key, issueId }) => [key, issueId]));
+  if (!Object.values(sourceIssues).every((id) => /^\d+$/.test(id))) throw new Error('Invalid Jira issue ID');
+  const flags = await claimExceptions(project, agent, sourceIssues);
+  return withStorageLock(runLock(project, agent), async () => {
+    const records = await agentRuns(project, agent);
+    const baseline = await validatedBaseline(project, records, suite.hash);
+    if (baseline) await requireVisibleIssues(baseline.run.cases.map(({ caseId }) => caseId));
+    const record = gradeTrial(agent, owner, suite, { config, outputs }, records[0],
+      baseline, 'Approved baseline', flags, sourceIssues);
+    if (records[0] && records[0].version.hash !== record.version.hash) {
+      await ensureRunIssue(project, record, 'Change Control');
+    }
+    await saveBatch(project, agent, [record], records);
+    return summarize(project, record);
+  });
 }
 
 export async function approve(project: string, agent: string, id: string, accountId: string, reason: string) {
   await requireProjectAdmin(project);
   const { run } = await getRun(project, agent, id);
-  const signature = signRun(run, { accountId, meaning: 'QA approval of validation evidence', reason },
-    new Date().toISOString());
+  const signature = signRun(run, { accountId, meaning: 'Review of validation evidence only', reason },
+    new Date(Math.max(Date.now(), Date.parse(run.createdAt))).toISOString());
   return putOnce(approvalKey(project, agent, run.id), signature);
+}
+
+export async function decideRelease(project: string, agent: string, id: string, accountId: string,
+  reason: string, choice: ReleaseChoice) {
+  await requireReleaseAdmin(project);
+  if (choice !== 'Approved' && choice !== 'Rejected') throw new Error('Choose Approved or Rejected');
+  return withStorageLock(runLock(project, agent), async () => {
+    const stored = await getRun(project, agent, id);
+    const { signature, decision, unresolvedClaims } = await assessment(project, stored);
+    if (!signature) throw new Error('Sign the evidence before recording a release decision');
+    if (decision.release) throw new Error('A final release decision already exists. Validate a new run.');
+    const release: ReleaseRecord = {
+      ...signRun(stored.run, { accountId, meaning: `Release decision: ${choice}`, reason },
+        new Date(Math.max(Date.now(), Date.parse(signature.signedAt))).toISOString()),
+      choice, reviewHash: reviewHash({ ...stored, signature, unresolvedClaims }),
+    };
+    const result = releaseDecision({ ...stored, signature, release, unresolvedClaims });
+    if (result.status !== choice) throw new Error(`Release blocked: ${result.blockers.join(' ')}`);
+    if (choice === 'Approved' && !stored.synthetic) {
+      if (!stored.sourceIssues) throw new Error('Missing claim sources. Run a new validation.');
+      const flags = await claimExceptions(project, agent, stored.sourceIssues);
+      if (flags) {
+        await kvs.set(holdKey(project, agent, id), flags, { keyPolicy: 'FAIL_IF_EXISTS' });
+        throw new Error('New unresolved claims were found. Resolve them and run a new validation.');
+      }
+    }
+    await kvs.set(releaseKey(project, agent, id), release, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return result;
+  });
 }
 
 interface JiraReport {
@@ -172,40 +317,56 @@ interface JiraReport {
 const jiraReportPrefix = (project: string) => `jira-report:${project}:`;
 const jiraReportKey = (project: string, agent: string, id: string) => `${jiraReportPrefix(project)}${agent}:${id}`;
 
-async function reportData(project: string, agent: string, id: string): Promise<ReportData> {
-  const { run, version, comparison } = await getRun(project, agent, id);
-  const signature = await kvs.get<SignatureRecord>(approvalKey(project, agent, id));
-  return { agentName: agent, run, version, comparison, signature };
+type AssessedReport = ReportData & { decision: ReleaseDecision };
+
+async function reportData(project: string, agent: string, id: string, saved?: JiraReport): Promise<AssessedReport> {
+  // A sample reset removes the fixture runs, but must preserve the signed report.
+  const sample = agent === sampleAgentId && saved ? await readSample(project) : undefined;
+  if (saved && agent === sampleAgentId && (!sample
+    || !sampleRuns(sample).some(({ run }) => run.id === id))) {
+    const { evidence } = saved;
+    const decision = evidence.decision ?? releaseDecision({ ...evidence, owner: evidence.owner ?? '' });
+    return { ...evidence, decision };
+  }
+  const stored = await getRun(project, agent, id);
+  const { run, version, comparison, comparisonBasis, owner } = stored;
+  const { signature, decision } = await assessment(project, stored);
+  return { agentName: agent, run, version, owner, decision, synthetic: !!stored.synthetic,
+    ...(comparison && { comparison }), ...(comparisonBasis && { comparisonBasis }), ...(signature && { signature }) };
 }
 
 async function readSavedReport(project: string, agent: string, id: string) {
-  const saved = await kvs.get<JiraReport>(jiraReportKey(project, agent, id));
-  if (saved && agent !== sampleAgentId) {
-    await requireVisibleIssues(saved.evidence.run.cases.map(({ caseId }) => caseId));
-  }
-  return saved;
+  return kvs.get<JiraReport>(jiraReportKey(project, agent, id));
 }
 
 export async function getReport(project: string, agent: string, id: string) {
   await requireProjectAdmin(project);
-  const data = (await readSavedReport(project, agent, id))?.evidence ?? await reportData(project, agent, id);
-  return { id, storageXhtml: renderReport(data), signature: data.signature ?? null };
+  const data = await reportData(project, agent, id, await readSavedReport(project, agent, id));
+  return { id, storageXhtml: renderReport(data), signature: data.signature ?? null, decision: data.decision };
 }
 
 export async function listJiraReports(project: string) {
   await requireProjectAdmin(project);
   const records = await listByPrefix<JiraReport>(jiraReportPrefix(project));
-  return records.map(({ evidence, issueKey, attachmentId }) => ({
-    agentId: evidence.agentName, runId: evidence.run.id, signedAt: evidence.signature?.signedAt,
-    issueKey, attachmentId,
-  })).sort((a, b) => sortKeys(b.signedAt ?? '', a.signedAt ?? ''));
+  return Promise.all(records.sort((a, b) => sortKeys(b.evidence.signature?.signedAt ?? '', a.evidence.signature?.signedAt ?? ''))
+    .map(async ({ evidence, issueKey, attachmentId }) => {
+      const { agentName: agentId, run: { id: runId } } = evidence;
+      const latest = await kvs.get<ReleaseRecord>(releaseKey(project, agentId, runId));
+      const hold = await kvs.get<number>(holdKey(project, agentId, runId));
+      const current = evidence.decision && sha256(evidence.decision.release) === sha256(latest ?? null)
+        && (!hold || evidence.decision.unresolvedClaims === hold);
+      return { agentId, runId, signedAt: evidence.signature?.signedAt, issueKey,
+        attachmentId: current ? attachmentId : undefined };
+    }));
 }
 
 export async function readJiraReport(project: string, agent: string, id: string) {
   await requireProjectAdmin(project);
   const saved = await readSavedReport(project, agent, id);
   if (!saved) throw new Error('Jira validation report not found');
-  return saved;
+  const evidence = await reportData(project, agent, id, saved);
+  return { issueKey: saved.issueKey, evidence, attachmentId: sha256(saved.evidence) === sha256(evidence)
+    ? saved.attachmentId : undefined };
 }
 
 export async function projectConfluenceAvailable(project: string) {
@@ -262,18 +423,19 @@ export async function reviewRun(project: string, agent: string, id: string) {
 export async function publish(project: string, agent: string, id: string, spaceId?: string) {
   await requireProjectAdmin(project);
   const saved = await readSavedReport(project, agent, id);
-  const evidence = saved?.evidence ?? await reportData(project, agent, id);
-  if (!evidence.signature) throw new Error('QA approval is required before publishing');
+  const evidence = await reportData(project, agent, id, saved);
+  const revision = sha256(evidence);
+  if (!evidence.signature) throw new Error('QA evidence review is required before publishing');
   const storageXhtml = renderReport(evidence);
   if (spaceId) {
-    const key = `report:${project}:${agent}:${id}:${spaceId}`;
+    const key = `report:${project}:${agent}:${id}:${spaceId}:${revision}`;
     const previous = await kvs.get<{ id: string }>(key);
     if (previous) return { destination: 'confluence' as const, ...previous };
     if (await confluenceAvailable()) {
       return withStorageLock(`lock:${key}`, async () => {
         const existing = await kvs.get<{ id: string }>(key);
         const page = existing ?? await putOnce(key, await publishReport(
-          spaceId, `Validation report ${project} ${agent} ${id}`, storageXhtml,
+          spaceId, `Validation report ${project} ${agent} ${id} — ${evidence.decision.status}`, storageXhtml,
         ));
         return { destination: 'confluence' as const, ...page };
       });
@@ -282,15 +444,21 @@ export async function publish(project: string, agent: string, id: string, spaceI
 
   const key = jiraReportKey(project, agent, id);
   return withStorageLock(`lock:${key}`, async () => {
-    // Save the signed snapshot before making Jira writes so an incomplete delivery can be retried.
-    const report = await putOnce<JiraReport>(key, { evidence });
+    // New decisions get new immutable attachments. Retries reuse the same revision.
+    const existing = await readSavedReport(project, agent, id);
+    const report: JiraReport = existing && sha256(existing.evidence) === revision ? existing : { evidence };
+    if ((existing?.evidence.decision?.release && !evidence.decision.release)
+      || (existing?.evidence.decision?.unresolvedClaims && !evidence.decision.unresolvedClaims)) {
+      throw new Error('The release decision changed. Refresh and retry.');
+    }
+    if (report !== existing) await kvs.set<JiraReport>(key, report);
     if (report.attachmentId) {
       return { destination: 'jira' as const, id, issueKey: report.issueKey!, attachmentId: report.attachmentId };
     }
     const change = await ensureRunIssue(project, {
       agentId: agent, run: evidence.run, version: evidence.version,
     }, 'Change Control');
-    const delivery = await attachReport(project, change.id, id, storageXhtml);
+    const delivery = await attachReport(project, change.id, `${id}-${revision.slice(0, 12)}`, storageXhtml);
     await kvs.set<JiraReport>(key, { ...report, ...delivery });
     return { destination: 'jira' as const, id, ...delivery };
   });

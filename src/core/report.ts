@@ -1,3 +1,4 @@
+import { releaseDecision, type ComparisonBasis, type ReleaseDecision } from './decision';
 import { signatureMatchesRun, type SignatureRecord } from './signature';
 import type { RunComparison, ValidationRun } from './validation';
 import type { AgentVersion } from './version';
@@ -8,6 +9,10 @@ export interface ReportData {
   run: ValidationRun;
   comparison?: RunComparison;
   signature?: SignatureRecord;
+  decision?: ReleaseDecision;
+  comparisonBasis?: ComparisonBasis;
+  synthetic?: boolean;
+  owner?: string;
 }
 
 function xml(value: unknown): string {
@@ -21,7 +26,9 @@ function xml(value: unknown): string {
   );
 }
 
-export function renderReport({ agentName, version, run, comparison, signature }: ReportData): string {
+export function renderReport(data: ReportData): string {
+  const { agentName, version, run, comparison, signature, comparisonBasis } = data;
+  const decision = data.decision ?? releaseDecision({ ...data, owner: data.owner ?? '' });
   if (version.hash !== run.versionHash) throw new Error('Report version does not match the run');
   if (comparison && comparison.currentVersion !== run.versionHash) {
     throw new Error('Report comparison does not match the run version');
@@ -33,12 +40,18 @@ export function renderReport({ agentName, version, run, comparison, signature }:
 <td>${passed ? 'Pass' : 'Fail'}</td><td>${xml(evidence)}</td></tr>`),
   ).join('\n');
   const drift = comparison
-    ? `<p>Baseline <code>${xml(comparison.previousVersion)}</code>.
+    ? `<p>${xml(comparisonBasis ?? 'Comparison reference')} <code>${xml(comparison.previousVersion)}</code>.
 ${comparison.regressions.length} regressions and ${comparison.fixes.length} fixes
 (${comparison.deltaPercentagePoints.toFixed(2)} percentage points).</p>
 <p>Regressed cases: ${xml(comparison.regressions.map(({ caseId }) => caseId).join(', ') || 'None')}.</p>
 <p>Fixed cases: ${xml(comparison.fixes.map(({ caseId }) => caseId).join(', ') || 'None')}.</p>`
-    : '<p>No validated baseline was selected.</p>';
+    : '<p>No reference run was selected.</p>';
+  const { release, blockers, status } = decision;
+  const disposition = release
+    ? `<p>Administrator <code>${xml(release.accountId)}</code> recorded ${xml(release.choice)} at ${xml(release.signedAt)}.</p>
+<p>Decision reason: ${xml(release.reason)}</p>
+<p>Reviewed evidence hash <code>${xml(release.reviewHash)}</code></p>`
+    : '<p>No administrator release decision recorded.</p>';
   const approval = signature
     ? `<p>Signer <code>${xml(signature.accountId)}</code>. ${xml(signature.meaning)}.
 Signed at ${xml(signature.signedAt)}.</p><p>Reason: ${xml(signature.reason)}</p>
@@ -46,9 +59,14 @@ Signed at ${xml(signature.signedAt)}.</p><p>Reason: ${xml(signature.reason)}</p>
     : '<p>QA signature pending.</p>';
 
   return `<h1>Validation report for ${xml(agentName)}</h1>
+<p>Release status: <strong>${xml(status)}</strong>. ${status === 'Approved' ? 'Release approved.' : 'Release withheld.'}</p>
+${blockers.length ? `<ul>${blockers.map((reason) => `<li>${xml(reason)}</li>`).join('')}</ul>` : ''}
+${disposition}
 <h2>IQ — Installation Qualification</h2>
 <p>Configuration <code>${xml(version.hash)}</code> captured at ${xml(version.createdAt)}.</p>
+<p>Instructions: ${xml(version.config.instructions)}</p>
 <p>Model <code>${xml(version.config.model)}</code></p>
+${version.config.model === 'fixture-triage' ? '<p>Synthetic fixture with preset outputs and simulated change history.</p>' : ''}
 <p>Versioned knowledge: ${xml(version.config.knowledge)}</p>
 <p>Actions: ${xml(version.config.actions.join(', '))}</p>
 <p>Configuration diff: ${xml(version.diff)}</p>
@@ -58,7 +76,8 @@ Signed at ${xml(signature.signedAt)}.</p><p>Reason: ${xml(signature.reason)}</p>
 Risk: ${xml(run.risk)}.</p>
 ${drift}
 <h2>PQ — Performance Qualification</h2>
-<p>Resolved-ticket suite <code>${xml(run.suiteHash)}</code></p>
+<p>${data.synthetic ? 'Synthetic playground suite' : 'Frozen suite'} <code>${xml(run.suiteHash)}</code></p>
+<p>Signing the evidence records a review only. Release approval requires a separate decision.</p>
 ${approval}
 <h3>Trace matrix</h3>
 <table><tbody>
