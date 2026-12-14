@@ -24,6 +24,8 @@ function formatScore(score: Run['score']) {
   return `${score.passed}/${score.total} (${score.percent}%)`;
 }
 
+const panelStyle = xcss({ paddingBlockStart: 'space.200', width: '100%' });
+
 const kpiStyle = xcss({
   padding: 'space.200',
   backgroundColor: 'elevation.surface.raised',
@@ -131,8 +133,8 @@ function ProjectPage() {
     });
   }
 
-  const loadButton = <LoadingButton appearance="primary" isLoading={operation === 'load'}
-    isDisabled={confirmReset || (busy && operation !== 'load')} onClick={loadSample}>Load GxP sample</LoadingButton>;
+  const loadButton = <LoadingButton appearance={sample ? 'default' : 'primary'} isLoading={operation === 'load'}
+    isDisabled={confirmReset || (busy && operation !== 'load')} onClick={loadSample}>{sample ? 'Reload GxP sample' : 'Load GxP sample'}</LoadingButton>;
 
   return <Stack space="space.200">
     <Text>Validation desk for AI agents in GxP-regulated Jira projects</Text>
@@ -198,12 +200,10 @@ function ProjectPage() {
       <TabList>
         <Tab>Agent registry</Tab>
         <Tab>Runs</Tab>
-        <Tab><Inline space="space.075" alignBlock="center">
-          Claims {claims && <><Badge appearance={claims.flagged ? 'removed' : 'default'}>{claims.flagged}</Badge> flagged</>}
-        </Inline></Tab>
+        <Tab><Inline space="space.075" alignBlock="center">Claims{claims && claims.flagged > 0 && <Badge appearance="removed">{claims.flagged}</Badge>}</Inline></Tab>
         <Tab>Reports</Tab>
       </TabList>
-      <TabPanel>
+      <TabPanel><Box xcss={panelStyle}>
         <Stack space="space.200">
           <Inline space="space.100" shouldWrap>
             {!guidedStart && loadButton}
@@ -239,8 +239,8 @@ function ProjectPage() {
               };
             })} />
         </Stack>
-      </TabPanel>
-      <TabPanel>
+      </Box></TabPanel>
+      <TabPanel><Box xcss={panelStyle}>
         <Stack space="space.200">
           {sample && <>
             <Heading size="small">Sample replay drift</Heading>
@@ -255,9 +255,16 @@ function ProjectPage() {
                   sample.runs[1] && <RiskStatus risk={sample.runs[1].risk} />, '—'] },
                 { key: 'cases', values: ['Case drift', 'Baseline',
                   `${sample.comparison.regressions.length} regressions, ${sample.comparison.fixes.length} fixes`,
-                  sample.comparison.fieldRegressions.map(({ caseId, fields }) => `${caseId} (${fields.join(', ')})`).join(', ')] },
+                  `${sample.comparison.fieldRegressions.length} cases regressed (listed below)`] },
               ]} />
+            <Heading size="small">Regressed cases</Heading>
+            <EvidenceTable label="Regressed cases" columns={['Issue', 'Regressed fields']}
+              rows={sample.comparison.fieldRegressions.map(({ caseId, fields }) => ({
+                key: caseId, values: [<IssueLink issue={caseId} />,
+                  <Inline space="space.050" shouldWrap>{fields.map((field) => <Lozenge key={field} appearance="removed">{field}</Lozenge>)}</Inline>],
+              }))} />
           </>}
+          <Heading size="small">Validation runs</Heading>
           <EvidenceTable label="Validation runs" columns={['Agent', 'Run', 'Pass rate', 'Risk', 'QA', 'Review']}
             empty="No validation runs recorded."
             rows={runs.map((run) => ({
@@ -266,7 +273,8 @@ function ProjectPage() {
                 : run.runId === sample?.runs[1]?.runId ? 'v2' : <Hash value={run.runId} />,
               formatScore(run.score), <RiskStatus risk={run.risk} />,
               <QaStatus signed={Boolean(run.signature)} />,
-              <Button isDisabled={busy} onClick={() => review(run)}>Review run</Button>],
+              <Button appearance={run.runId === sample?.runs[1]?.runId && !run.signature ? 'primary' : 'default'}
+                isDisabled={busy} onClick={() => review(run)}>Review run</Button>],
             }))} />
           {operation === 'review' && <Inline space="space.100" alignBlock="center">
             <Spinner size="small" /><Text>Loading run review</Text>
@@ -315,11 +323,11 @@ function ProjectPage() {
             </Stack>
           </Box>}
         </Stack>
-      </TabPanel>
-      <TabPanel><ClaimsScreen sample={sample ?? undefined} /></TabPanel>
-      <TabPanel>{tab === 3 && <ReportsScreen runs={runs} onPublished={(runId) => {
+      </Box></TabPanel>
+      <TabPanel><Box xcss={panelStyle}><ClaimsScreen sample={sample ?? undefined} /></Box></TabPanel>
+      <TabPanel><Box xcss={panelStyle}>{tab === 3 && <ReportsScreen runs={runs} onPublished={(runId) => {
         if (runId === sampleRunId) setPublishedSample(runId);
-      }} />}</TabPanel>
+      }} />}</Box></TabPanel>
     </Tabs>}
   </Stack>;
 }

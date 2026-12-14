@@ -1,5 +1,5 @@
 import { makeInvoke } from '@forge/bridge';
-import { Box, Button, Heading, Inline, Label, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield } from '@forge/react';
+import { Box, Button, EmptyState, Heading, Inline, Label, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, Textfield } from '@forge/react';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
@@ -137,6 +137,10 @@ export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; 
       <Label labelFor="space-id">Confluence space ID</Label>
       <Textfield id="space-id" value={space} onChange={(event) => setSpace(event.target.value)} />
     </>}
+    {!runs.some(({ signature }) => signature) && reports.length === 0 ? <Box xcss={cardStyle}>
+      <EmptyState header="No signed runs yet" width="wide"
+        description="Open the Runs tab, review the v2 run and sign it as QA. Its IQ/OQ/PQ report then appears here, ready to attach to the change-control issue." />
+    </Box> : <>
     <Heading size="small">Signed runs</Heading>
     <EvidenceTable label="Signed runs ready to publish" columns={['Agent', 'Run', 'QA signed', 'Publish']}
       empty="Sign a validation run in Runs to publish its report."
@@ -148,6 +152,7 @@ export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; 
               onClick={() => publish({ agentId, runId }, space.trim())}>Publish to Confluence</Button>}
           </Inline>],
       }] : [])} />
+      {reports.length > 0 && <>
     <Heading size="small">Stored Jira reports</Heading>
     <EvidenceTable label="Stored Jira validation reports" columns={['Agent', 'Run', 'Change Control', 'Report']}
       empty="No reports stored in this project."
@@ -158,6 +163,8 @@ export function ReportsScreen({ runs, onPublished }: { runs: Dashboard['runs']; 
             {!attachmentId && <Button isDisabled={busy} onClick={() => publish({ agentId, runId })}>Retry attachment</Button>}
           </Inline>],
       }))} />
+      </>}
+    </>}
     {selected && <Report report={selected} />}
   </Stack>;
 }

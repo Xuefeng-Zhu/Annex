@@ -18,7 +18,7 @@ function ClaimTable({ evidence }: { evidence: Claims }) {
     label="Verified Jira claims"
     columns={['Issue', 'Claim', 'Field', 'Expected', 'Observed', 'Result']}
     empty="No verified changes to display."
-    rows={evidence.verification.map((item) => {
+    rows={[...evidence.verification].sort((a, b) => Number(a.status === 'matched') - Number(b.status === 'matched')).map((item) => {
       const issue = 'change' in item ? item.change.issueKey : issueByClaim.get(item.claimId);
       return {
         key: 'claimId' in item ? `${item.claimId}:${item.field}` : item.change.id,
