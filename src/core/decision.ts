@@ -18,7 +18,16 @@ export interface ReleaseDecision {
   release: ReleaseRecord | null;
 }
 
+export interface RetestEvidence {
+  referenceRunId: string;
+  candidateRunId: string;
+  vsReference: RunComparison;
+  vsCandidate: RunComparison;
+}
+
 export interface DecisionInput {
+  retest?: RetestEvidence;
+  referenceRunId?: string;
   run: ValidationRun;
   owner: string;
   comparison?: RunComparison;
@@ -28,8 +37,8 @@ export interface DecisionInput {
 }
 
 // Bind the decision to both the graded run and the evidence used to release it.
-export function reviewHash({ run, owner, comparison, unresolvedClaims, signature }: DecisionInput) {
-  return sha256({ runId: run.id, owner, comparison, unresolvedClaims, signature });
+export function reviewHash({ run, owner, comparison, unresolvedClaims, signature, referenceRunId, retest }: DecisionInput) {
+  return sha256({ runId: run.id, owner, comparison, unresolvedClaims, signature, referenceRunId, retest });
 }
 
 export function releaseDecision(input: DecisionInput): ReleaseDecision {

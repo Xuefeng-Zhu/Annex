@@ -1,14 +1,15 @@
 import { Box, Button, Heading, Inline, Label, LoadingButton, ProgressBar, SectionMessage, Stack, Text,
   TextArea, User, useProductContext } from '@forge/react';
 import { useState } from 'react';
+import { Investigation } from './investigation';
+import { RetestTrace, type RetestControls } from './retest';
 import { cardStyle, EvidenceTable, formatScore, Hash, IssueLink, points, QaStatus, RiskStatus, showValue,
   type Review } from './evidence-table';
 
 export type ReviewAction = 'sign' | 'Approved' | 'Rejected' | 'deviation';
 
-export function RunReview({ run, busy, pending, onAction, onReports }: {
+export function RunReview({ run, busy, pending, onAction, onReports, ...controls }: RetestControls & {
   run: Review;
-  busy: boolean;
   pending: string | null;
   onAction: (action: ReviewAction, reason: string) => Promise<boolean>;
   onReports: () => void;
@@ -44,6 +45,9 @@ export function RunReview({ run, busy, pending, onAction, onReports }: {
       {!!blockers.length && <SectionMessage appearance="warning" title="Release blocked">
         {blockers.map((reason) => <Text key={reason}>{reason}</Text>)}
       </SectionMessage>}
+      {run.instructions && <Text>Tested prompt · {run.instructions}</Text>}
+      {run.retest && <RetestTrace evidence={run.retest} remaining={run.failures.map(c => c.caseId)} />}
+      <Investigation key={status} run={run} {...controls} busy={busy} />
       <Heading size="small">Failing fields</Heading>
       <EvidenceTable empty="All fields passed." label="Failing fields" columns={['Case', 'Field', 'Expected', 'Observed', 'Evidence']}
         rows={run.failures.flatMap(({ caseId, fields }) => fields.map(({ field, expected, actual, evidence }) => ({

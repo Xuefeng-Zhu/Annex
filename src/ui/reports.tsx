@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
 import { cardStyle, EvidenceTable, formatScore, Hash, IssueLink, points, QaStatus, RiskStatus, showValue } from './evidence-table';
+import { RetestTrace } from './retest';
 
 const invoke = makeInvoke<UiResolvers>();
 type Dashboard = Awaited<ReturnType<UiResolvers['dashboard']>>;
@@ -69,6 +70,8 @@ function Report({ report }: { report: StoredReport }) {
         <ReportField label="Fixed cases">{comparison.fixes.map(({ caseId }) => caseId).join(', ') || 'None'}</ReportField>
       </>}
     </ReportSection>
+    {report.evidence.retest && <RetestTrace evidence={report.evidence.retest}
+      remaining={run.cases.filter(c => !c.passed).map(c => c.caseId)} />}
     <ReportSection title="PQ · Performance Qualification">
       <ReportField label="Frozen suite"><Hash value={run.suiteHash} /></ReportField>
       <Heading size="small">Trace matrix</Heading>

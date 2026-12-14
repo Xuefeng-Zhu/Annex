@@ -1,7 +1,9 @@
 import { recordIssueClaim, verifyIssueAsUser } from './claim-store';
 import { agentConfig, agentId, claimChanges, issueKey, jsonObject, projectKey, requireAccount,
   runId, text, timestamp } from './input';
-import { getReport, getStatus, replay } from './validation-store';
+import { investigate } from './investigation';
+import { retest } from './retest';
+import { getReport, getStatus, liveAgentId, replay, reviewRun } from './validation-store';
 
 type Inputs = Record<string, unknown>;
 interface ActorContext {
@@ -40,4 +42,30 @@ export async function runValidation(payload: Inputs, context: ActorContext) {
 
 export async function getValidationReport(payload: Inputs) {
   return getReport(projectKey(payload.projectKey), agentId(payload.agentId), runId(payload.runId));
+}
+
+export async function investigateRun(payload: Inputs) {
+  return investigate(projectKey(payload.projectKey), agentId(payload.agentId),
+    payload.runId === undefined ? undefined : runId(payload.runId));
+}
+
+export async function requestRetest(payload: Inputs, context: ActorContext) {
+  if (payload.confirmation !== 'RUN RETEST') {
+    throw new Error('Show the candidate run and prompt to the reviewer, then ask them to reply RUN RETEST.');
+  }
+  const owner = requireAccount(context.accountId ?? context.principal?.accountId);
+  const project = projectKey(payload.projectKey);
+  const result = await retest(project, owner, {
+    runId: runId(payload.runId), prompt: text(payload.prompt, 'Triage instruction', 400),
+  });
+  const { run } = result.trials[2];
+  const { decision } = await reviewRun(project, liveAgentId, run.id);
+  return {
+    agentId: liveAgentId, runId: run.id, suiteHash: result.suiteHash, status: decision.status,
+    blockers: decision.blockers, scores: result.trials.map(t => t.run.score),
+    vsCandidate: result.vsCandidate, vsReference: result.vsReference,
+    remainingFailures: run.cases.filter(c => !c.passed).map(c => ({
+      caseId: c.caseId, fields: c.fields.filter(f => !f.passed).map(f => f.field),
+    })),
+  };
 }

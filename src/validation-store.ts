@@ -2,7 +2,7 @@ import { kvs } from '@forge/kvs';
 import { verifyIssueAsUser } from './claim-store';
 import type { ActionClaim } from './core/claims';
 import { releaseDecision, reviewHash, type ComparisonBasis, type ReleaseChoice,
-  type ReleaseDecision, type ReleaseRecord } from './core/decision';
+  type RetestEvidence, type ReleaseDecision, type ReleaseRecord } from './core/decision';
 import { confluenceAvailable, publishReport } from './confluence';
 import { renderReport, type ReportData } from './core/report';
 import { runSample, sampleAgentId } from './core/sample';
@@ -25,6 +25,8 @@ export interface StoredRun {
   comparisonBasis?: ComparisonBasis;
   unresolvedClaims?: number;
   synthetic?: boolean;
+  referenceRunId?: string;
+  retest?: RetestEvidence;
   sourceIssues?: Record<string, string>;
 }
 
@@ -88,6 +90,7 @@ async function summarize(project: string, stored: StoredRun) {
     score: run.score, risk: run.risk, signature: signature ?? null, decision,
     comparisonBasis: stored.comparisonBasis ?? null, synthetic: !!stored.synthetic,
     suiteHash: run.suiteHash,
+    referenceRunId: stored.referenceRunId ?? null, retestOf: stored.retest?.candidateRunId ?? null,
     regressions: comparison?.regressions.length ?? 0, fixes: comparison?.fixes.length ?? 0,
     delta: comparison?.deltaPercentagePoints ?? null,
   };
@@ -213,6 +216,7 @@ function gradeTrial(agentId: string, owner: string, suite: ValidationSuite, tria
   if (agentId === liveAgentId) record.synthetic = true;
   if (sourceIssues) record.sourceIssues = sourceIssues;
   if (reference) {
+    record.referenceRunId = reference.run.id;
     record.comparison = compareRuns(reference.run, run);
     record.comparisonBasis = basis;
   }
@@ -244,6 +248,24 @@ export async function saveLiveRuns(project: string, owner: string, suite: Valida
     }
     await saveBatch(project, liveAgentId, records, history);
     return records;
+  });
+}
+
+export async function saveRetest(project: string, owner: string, suite: ValidationSuite, trial: Trial,
+  reference: StoredRun, candidate: StoredRun) {
+  await requireProjectAdmin(project);
+  return withStorageLock(runLock(project, liveAgentId), async () => {
+    const history = await agentRuns(project, liveAgentId);
+    const baseline = await validatedBaseline(project, history, suite.hash);
+    const next = gradeTrial(liveAgentId, owner, suite, trial, history[0], baseline ?? reference,
+      baseline ? 'Approved baseline' : 'Playground reference', 0);
+    // Chronology and version lineage can differ when a second reviewer has run another experiment.
+    const version = createAgentVersion(trial.config, next.run.createdAt, candidate.version);
+    const retest = { referenceRunId: reference.run.id, candidateRunId: candidate.run.id,
+      vsReference: compareRuns(reference.run, next.run), vsCandidate: compareRuns(candidate.run, next.run) };
+    const stored = { ...next, version, retest };
+    await saveBatch(project, liveAgentId, [stored], history);
+    return stored;
   });
 }
 
@@ -332,6 +354,7 @@ async function reportData(project: string, agent: string, id: string, saved?: Ji
   const { run, version, comparison, comparisonBasis, owner } = stored;
   const { signature, decision } = await assessment(project, stored);
   return { agentName: agent, run, version, owner, decision, synthetic: !!stored.synthetic,
+    ...(stored.retest && { retest: stored.retest }),
     ...(comparison && { comparison }), ...(comparisonBasis && { comparisonBasis }), ...(signature && { signature }) };
 }
 
@@ -414,6 +437,7 @@ export async function reviewRun(project: string, agent: string, id: string) {
   const stored = await getRun(project, agent, id);
   return {
     ...await summarize(project, stored),
+    retest: stored.retest ?? null, instructions: stored.synthetic ? stored.version.config.instructions : null,
     failures: stored.run.cases.filter(({ passed }) => !passed).map(({ caseId, fields }) => ({
       caseId, fields: fields.filter(({ passed }) => !passed),
     })),

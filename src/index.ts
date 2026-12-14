@@ -1,6 +1,8 @@
 import { makeResolver } from '@forge/resolver';
 import { verifyIssueAsUser } from './claim-store';
 import { agentId, issueKey, projectKey, requireAccount, runId, spaceId, text } from './input';
+import { investigate } from './investigation';
+import { retest, type RetestRequest } from './retest';
 import { liveCompare } from './live';
 import type { LiveRequest, LiveResult } from './live-contract';
 import { approve, decideRelease, fileRunDeviation, listJiraReports, loadSample, projectConfluenceAvailable,
@@ -14,6 +16,8 @@ export type UiResolvers = {
   loadSample: () => Promise<{ dashboard: Awaited<Dashboard>; sample: Awaited<ReturnType<typeof loadSample>> }>;
   resetSample: () => Promise<{ dashboard: Awaited<Dashboard>; sample: Awaited<ReturnType<typeof resetSample>> }>;
   review: (payload: RunSelection) => ReturnType<typeof reviewRun>;
+  investigate: (payload: RunSelection) => ReturnType<typeof investigate>;
+  retest: (payload: RetestRequest) => Promise<{ result: Awaited<ReturnType<typeof retest>>; dashboard: Awaited<Dashboard> }>;
   liveCompare: (payload: LiveRequest) => Promise<{ result: LiveResult; dashboard: Awaited<Dashboard> }>;
   decideRelease: (payload: RunSelection & { reason: string; choice: 'Approved' | 'Rejected' }) => Dashboard;
   approve: (payload: RunSelection & { reason: string }) => Dashboard;
@@ -43,6 +47,15 @@ export const handler = makeResolver<UiResolvers>({
 
   review: ({ payload, context }) =>
     reviewRun(projectKey(context.extension?.project?.key), agentId(payload.agentId), runId(payload.runId)),
+
+  investigate: ({ payload, context }) =>
+    investigate(projectKey(context.extension?.project?.key), agentId(payload.agentId), runId(payload.runId)),
+
+  retest: async ({ payload, context }) => {
+    const project = projectKey(context.extension?.project?.key);
+    const result = await retest(project, requireAccount(context.accountId), payload);
+    return { result, dashboard: await projectDashboard(project) };
+  },
 
   liveCompare: async ({ context, payload }) => {
     const project = projectKey(context.extension?.project?.key);

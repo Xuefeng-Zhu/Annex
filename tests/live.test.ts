@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { compileTriage } from '../src/core/triage';
 import { gradeCase } from '../src/core/validation';
@@ -119,5 +120,57 @@ test('real Forge resolver, status action, report and dashboard agree even after 
   await expect(invoke('decideRelease', { ...base, choice: 'Approved' })).rejects.toThrow(/independent/);
   await invoke('decideRelease', { ...base, choice: 'Approved' }, 'qa');
   expect(await getAgentStatus(query)).toMatchObject({ status: 'Rejected', approvedRunId: a.run.id });
+  expect(state.issue).not.toHaveBeenCalled();
+});
+
+test('fresh installation rehearsal keeps the approved v1, rejected v2 and real retest linked across intervening runs', async () => {
+  const { result } = await invoke('liveCompare', request);
+  const [v1, v2] = result.trials;
+  async function review(id: string, choice: 'Approved' | 'Rejected') {
+    const p = { ...query, runId: id, reason: 'Synthetic workflow verification only.' };
+    await invoke('approve', p, 'evidence-reviewer');
+    await invoke('decideRelease', { ...p, choice }, 'independent-admin');
+  }
+  await review(v1.run.id, 'Approved');
+  await review(v2.run.id, 'Rejected');
+  const source = { ...query, runId: v2.run.id };
+  const findings = await invoke('investigate', source);
+  expect(findings.regressions.map(r => r.caseId)).toEqual(['LAB-101', 'LAB-103', 'LAB-106']);
+  expect(findings.canRetest).toBe(true);
+  expect(findings.status).toBe('Rejected');
+  const stale = await invoke('liveCompare', { ...request, dataset: 'exposed' });
+  expect(stale.result.suiteHash).not.toBe(result.suiteHash);
+  await expect(invoke('retest', { runId: v1.run.id, prompt: defaultPrompts[0] })).rejects.toThrow(/v2/);
+  const retry = await invoke('retest', { ...source, prompt: defaultPrompts[1] });
+  expect(retry.result.vsCandidate.fixes).toHaveLength(0);
+  expect(retry.dashboard.runs[0].decision.status).toBe('Changes Required');
+  const { result: res, dashboard } = await invoke('retest', { ...source, prompt: findings.suggestedPrompt });
+  expect(res.trials.map(t => t.run.score.passed)).toEqual([6, 3, 6]);
+  expect(res.trials.every(t => t.run.suiteHash === result.suiteHash)).toBe(true);
+  const v3 = res.trials[2];
+  expect(res.vsCandidate.fixes).toHaveLength(3);
+  expect(res.vsReference.regressions).toHaveLength(0);
+  expect(dashboard.runs[0]).toMatchObject({ retestOf: v2.run.id, comparisonBasis: 'Approved baseline',
+    decision: { status: 'Pending Review' } });
+  expect(await getAgentStatus(query)).toMatchObject({ status: 'Pending Review', approvedRunId: v1.run.id });
+  await expect(invoke('retest', { runId: v3.run.id, prompt: defaultPrompts[1] })).rejects.toThrow(/v2/);
+  await review(v3.run.id, 'Approved');
+  const selection = { ...query, runId: v3.run.id };
+  const delivered = await invoke('publish', selection);
+  const report = await getValidationReport(selection);
+  expect(delivered.destination).toBe('jira');
+  expect(report.decision.status).toBe('Approved');
+  for (const id of [v1.run.id, v2.run.id, v3.run.id]) expect(report.storageXhtml).toContain(id);
+  expect(report.storageXhtml).toContain('Fixed cases: LAB-101, LAB-103, LAB-106');
+  expect(await getAgentStatus(query)).toMatchObject({ status: 'Approved', approvedRunId: v3.run.id });
+  expect((await getValidationReport(source)).decision.status).toBe('Rejected');
+  // Optional audit export for offline reproduction. Never read from a real tenant in this suite.
+  if (process.env.ANNEX_SYNTHETIC_TRACE) {
+    writeFileSync(process.env.ANNEX_SYNTHETIC_TRACE, JSON.stringify({
+      scope: 'Synthetic cases, real resolver and classifier, in-memory Forge storage and simulated Jira users and delivery',
+      investigation: findings, unchanged: retry.result.vsCandidate, corrected: res,
+      beforeReview: dashboard.runs[0].decision, finalDecision: report.decision, report: report.storageXhtml,
+    }, null, 2), { flag: 'wx' });
+  }
   expect(state.issue).not.toHaveBeenCalled();
 });

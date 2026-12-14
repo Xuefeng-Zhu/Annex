@@ -14,7 +14,7 @@ import { RunReview, type ReviewAction } from './run-review';
 const invoke = makeInvoke<UiResolvers>();
 const panelStyle = xcss({ paddingBlockStart: 'space.200', width: '100%' });
 const tabs = { live: 0, sample: 1, runs: 2, claims: 3, reports: 4, registry: 5 };
-type Operation = 'dashboard' | 'load' | 'reset' | 'review' | 'compare' | ReviewAction;
+type Operation = 'dashboard' | 'load' | 'reset' | 'review' | 'compare' | 'retest' | ReviewAction;
 
 function ProjectPage() {
   const [dashboard, setDashboard] = useState<Dashboard>();
@@ -193,6 +193,12 @@ function ProjectPage() {
       <TabPanel><Box xcss={panelStyle}>
         <Stack space="space.200">
           {selected && <RunReview key={selected.runId} run={selected} onAction={record}
+            dashboard={dashboard} onReview={review} retesting={operation === 'retest'}
+            onRetest={(request, done) => void perform('retest', async () => {
+              const { dashboard, result } = await invoke('retest', request);
+              setDashboard(dashboard);
+              done(result);
+            })}
             busy={busy} pending={operation} onReports={() => navigate(tabs.reports)} />}
           <Heading size="small">Validation runs</Heading>
           <EvidenceTable label="Validation runs" columns={['Agent', 'Run', 'Pass rate', 'Risk', 'Release', 'Review']}
@@ -200,7 +206,11 @@ function ProjectPage() {
             rows={runs.map((run) => ({
               key: `${run.agentId}:${run.runId}`,
               values: [run.agentId, run.runId === sample?.runs[0]?.runId ? 'v1 reference'
-                : run.runId === sample?.runs[1]?.runId ? 'v2 sample' : <Hash value={run.runId} />,
+                : run.runId === sample?.runs[1]?.runId ? 'v2 sample'
+                : <Inline space="space.050" shouldWrap>
+                    {run.agentId === 'annex-live' && <Text>{run.retestOf ? 'v3' : run.comparisonBasis === 'Playground reference' ? 'v2' : 'v1'}</Text>}
+                    <Hash value={run.runId} />
+                  </Inline>,
               formatScore(run.score), <RiskStatus risk={run.risk} />,
               <Stack space="space.050"><QaStatus decision={run.decision} />
                 <Text>{run.signature ? 'Evidence signed' : 'Unsigned'}</Text></Stack>,

@@ -10,17 +10,18 @@ import { signRun } from '../src/core/signature';
 import { LivePlayground } from '../src/ui/live-playground';
 import { RunReview } from '../src/ui/run-review';
 
-const state = vi.hoisted(() => ({ viewer: 'reviewer' }));
+const state = vi.hoisted(() => ({ viewer: 'reviewer', invoke: vi.fn(), rovo: vi.fn() }));
+vi.mock('@forge/bridge', () => ({ makeInvoke: () => state.invoke, rovo: { open: state.rovo } }));
 // Render UI Kit host elements without the Jira iframe or a network connection.
 vi.mock('@forge/react', () => ({
   ...Object.fromEntries(('Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
     'SectionMessage Stack Text TextArea User').split(' ').map(name => [name, name])),
   xcss: value => value,
   DynamicTable: ({ rows }) => React.Children.toArray(rows.flatMap(row => row.cells.map(cell => cell.content))),
-  useProductContext: () => ({ accountId: state.viewer }),
+  useProductContext: () => ({ accountId: state.viewer, extension: { project: { key: 'TEST' } } }),
 }));
 
-beforeEach(() => { state.viewer = 'reviewer'; });
+beforeEach(() => { state.viewer = 'reviewer'; state.invoke.mockReset(); state.rovo.mockReset(); });
 const text = (node) => typeof node === 'string' ? node : node.children.map(text).join('');
 const button = (root, label) => root.find((n) => ['LoadingButton', 'Button'].includes(n.type) && text(n) === label);
 const suite = liveSuite('mixed');
@@ -86,4 +87,81 @@ test('approval requires signed passing evidence and an independent user', () => 
   page.update(<RunReview run={review(passing, true)} busy={false} />);
   expect(button(page.root, 'Approve release').props.isDisabled).toBe(false);
   expect(text(page.root)).toContain('Pending Review');
+});
+
+const pair = { ...review(failing, true), comparisonBasis: 'Playground reference', referenceRunId: passing.id };
+const findings = {
+  status: pair.decision.status, source: 'Live execution on synthetic cases',
+  patterns: ['Three records omitted impact.'], suggestedPrompt: defaultPrompts[0],
+  capaDraft: 'Assign a reviewer.', canRetest: true,
+  regressions: [{ caseId: 'LAB-101', kind: 'Deviation', evidence: 'patientImpact missing' }], otherFailures: [],
+};
+
+test('reviewer can inspect evidence without Rovo or Jira writes, then explicitly ask Rovo with run identifiers', async () => {
+  const run = { ...pair, agentId: 'gxp-triage', comparisonBasis: 'Fixture reference' };
+  state.invoke.mockResolvedValue({ ...findings, canRetest: false,
+    regressions: [{ ...findings.regressions[0], caseId: 'TEST-42', jiraKey: 'TEST-42' }] });
+  const { root } = create(<RunReview run={run} />);
+  await act(async () => button(root, 'Investigate run').props.onClick());
+  expect(state.invoke.mock.calls).toEqual([['investigate', { agentId: 'gxp-triage', runId: run.runId }]]);
+  expect(root.findByProps({ id: 'capa-draft' }).props.value).toBe(findings.capaDraft);
+  expect(root.findAllByType('Link').some(l => l.props.href === '/browse/TEST-42')).toBe(true);
+  expect(text(root)).toContain('New regression');
+  expect(text(root)).not.toContain('Run v3 on frozen cases');
+  expect(text(root)).toContain('may use credits');
+  expect(state.rovo).not.toHaveBeenCalled();
+  await act(async () => button(root, 'Ask Validation Officer').props.onClick());
+  expect(state.rovo).toHaveBeenCalledWith(expect.objectContaining({ agentKey: 'validation-officer', type: 'forge' }));
+  expect(state.rovo.mock.calls[0][0].prompt).toContain('Why did v2 fail, and which deviations require investigation?');
+  expect(state.rovo.mock.calls[0][0].prompt).toContain(`projectKey TEST, agentId gxp-triage, runId ${run.runId}`);
+});
+
+test('v3 uses the edited instruction, shows both prior comparisons and remaining failures, then opens QA review', async () => {
+  const changed = defaultPrompts[0] + ' Set priority to Medium.';
+  const third = infer(changed);
+  const result = { trials: [{ run: passing }, { run: failing }, { run: third, comparisonBasis: 'Playground reference' }],
+    vsReference: compareRuns(passing, third), vsCandidate: compareRuns(failing, third) };
+  const onRetest = vi.fn((request, done) => done(result));
+  const onReview = vi.fn();
+  state.invoke.mockResolvedValue(findings);
+  const dashboard = { runs: [review(passing, true), pair, review(third, false)] };
+  const { root } = create(<RunReview run={pair} dashboard={dashboard} onRetest={onRetest} onReview={onReview} />);
+  await act(async () => button(root, 'Investigate run').props.onClick());
+  const input = root.findByProps({ id: 'retest-prompt' });
+  expect(input.props.value).toBe(defaultPrompts[0]);
+  act(() => input.props.onChange({ target: { value: changed } }));
+  act(() => button(root, 'Run v3 on frozen cases').props.onClick());
+  expect(onRetest.mock.calls[0][0]).toEqual({ runId: failing.id, prompt: changed });
+  expect(text(root)).toContain('v3 · 3/6 (50%)');
+  expect(text(root)).toContain('No approved baseline at execution');
+  expect(text(root)).toContain('LAB-101, LAB-103, LAB-106');
+  expect(text(root)).toContain('Remaining failing cases · LAB-102, LAB-104, LAB-105');
+  act(() => button(root, 'Review v3').props.onClick());
+  expect(onReview).toHaveBeenCalledWith({ agentId: 'annex-live', runId: third.id });
+  expect(state.invoke).toHaveBeenCalledTimes(1);
+  act(() => input.props.onChange({ target: { value: defaultPrompts[0] } }));
+  expect(text(root)).not.toContain('Review v3');
+});
+
+test('stale investigations and permission failures keep the retest closed', async () => {
+  state.invoke.mockRejectedValueOnce(new Error('Access denied')).mockResolvedValueOnce({ ...findings, status: 'Rejected' });
+  const { root } = create(<RunReview run={pair} />);
+  await act(async () => button(root, 'Investigate run').props.onClick());
+  expect(text(root)).toContain('Access denied');
+  await act(async () => button(root, 'Investigate run').props.onClick());
+  expect(text(root)).toContain('Refresh runs');
+  expect(text(root)).not.toContain('Run v3 on frozen cases');
+});
+
+test('a passing v2 keeps an executable instruction and an approved reference for a voluntary retest', async () => {
+  const candidate = { ...pair, ...review(passing, false), instructions: defaultPrompts[0] };
+  const reference = review(passing, true);
+  reference.decision.status = 'Approved';
+  state.invoke.mockResolvedValue({ ...findings, status: 'Pending Review', suggestedPrompt: 'No change suggested.',
+    patterns: [], regressions: [], capaDraft: 'No corrective action proposed.' });
+  const { root } = create(<RunReview run={candidate} dashboard={{ runs: [reference] }} />);
+  await act(async () => button(root, 'Investigate run').props.onClick());
+  expect(root.findByProps({ id: 'retest-prompt' }).props.value).toBe(defaultPrompts[0]);
+  expect(text(root)).toContain('v1 referenceApproved');
+  expect(text(root)).toContain('v2 candidatePending Review');
 });
