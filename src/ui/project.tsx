@@ -156,14 +156,20 @@ function ProjectPage() {
           {candidate.delta > 0 ? '+' : ''}{candidate.delta} percentage points
         </Text>}
       </Kpi>
-      <Kpi label="Risk">{candidate ? <RiskStatus risk={candidate.risk} /> : <Text>Not assessed</Text>}</Kpi>
+      <Kpi label="Risk">{candidate ? <>
+        <Inline><RiskStatus risk={candidate.risk} /></Inline>
+        <Text>{candidate.regressions} {candidate.regressions === 1 ? 'regression' : 'regressions'} vs baseline</Text>
+      </> : <Text>Not assessed</Text>}</Kpi>
       <Kpi label="Claims verified">{claims ? <>
         <Heading size="small">{claims.verified} of {claims.total}</Heading>
         <Text>{claims.contradicted} contradicted · {claims.unverified} unverified</Text>
       </> : <Text>No claim summary</Text>}</Kpi>
-      <Kpi label="QA status">{candidate ? <QaStatus signed={Boolean(candidate.signature)} /> : <Text>No run to sign</Text>}</Kpi>
+      <Kpi label="QA status">{candidate ? <>
+        <Inline><QaStatus signed={Boolean(candidate.signature)} /></Inline>
+        <Text>{candidate.signature ? `Signed ${candidate.signature.signedAt.slice(0, 10)}` : 'Awaiting QA e-signature'}</Text>
+      </> : <Text>No run to sign</Text>}</Kpi>
     </Inline>}
-    {sample && <ProgressTracker label="Demo progress" items={steps.map(({ text, done }, index) => {
+    {sample && <ProgressTracker label="Demo progress" spacing="compact" items={steps.map(({ text, done }, index) => {
       const current = steps.findIndex((step) => !step.done);
       return {
         id: `step-${index}`, label: text,
