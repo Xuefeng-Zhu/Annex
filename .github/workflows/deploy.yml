@@ -1,5 +1,5 @@
 name: forge-deploy
-run-name: Deploy Annex ac629d2 to Forge staging for Codegeist
+run-name: Deploy Annex 2d8c373 to Forge staging for Codegeist
 on: workflow_dispatch
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ac629d2f4fd171c5be2e75525d841f22edd05bff
+          ref: 2d8c3738ce2d70d8b999af7b677d057d7af49108
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -22,7 +22,7 @@ jobs:
       - run: npm install --global @forge/cli@latest
       - name: Verify source and registered Annex app
         run: |
-          test "$(git rev-parse HEAD)" = "ac629d2f4fd171c5be2e75525d841f22edd05bff"
+          test "$(git rev-parse HEAD)" = "2d8c3738ce2d70d8b999af7b677d057d7af49108"
           git diff --exit-code --quiet HEAD
           grep -Fxq '  id: ari:cloud:ecosystem::app/76cc7174-8bc6-4faf-bd59-7f3a6af9fe25' manifest.yml
           forge --version
@@ -34,4 +34,3 @@ jobs:
         run: |
           forge lint --non-interactive
           forge deploy -e staging --non-interactive
-          forge install -e staging --site one-atlas-ksuo.atlassian.net --product jira --non-interactive --confirm-scopes
