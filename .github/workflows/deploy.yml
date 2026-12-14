@@ -1,52 +1,34 @@
 name: forge-deploy
-on:
-  workflow_dispatch:
-    inputs:
-      site:
-        description: Atlassian site to install on
-        default: fankzhu.atlassian.net
-  push:
-    branches: [main]
+run-name: Deploy Annex 14c6cd1 to Forge production for Codegeist
+on: workflow_dispatch
 permissions:
-  contents: write
+  contents: read
 concurrency: forge-deploy
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/codex/annex-codegeist-production-14c6cd1' && github.actor == 'Xuefeng-Zhu'
     runs-on: ubuntu-latest
-    env:
-      FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
-      FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
-      FORGE_DISABLE_ANALYTICS: "true"
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 14c6cd138ec8ea178f9819338d33bfeb6638c8c8
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
       - run: npm ci
       - run: npm run typecheck && npm test
-      - run: npm i -g @forge/cli@latest
-      - name: register app on first run
+      - run: npm install --global @forge/cli@latest
+      - name: Verify source and registered Annex app
         run: |
-          if grep -q "Placeholder for local validation" manifest.yml; then
-            SPACE=$(forge developer-spaces list --json --non-interactive 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);const a=Array.isArray(j)?j:(j.developerSpaces||j.spaces||[]);console.log(a[0]?.id||"")}catch{console.log("")}})')
-            if [ -z "$SPACE" ]; then
-              forge developer-spaces create "Frank Zhu Apps" --json --non-interactive | tee /tmp/space.json
-              SPACE=$(node -e 'const j=require("/tmp/space.json");console.log(j.id||j.developerSpace?.id||j.data?.id||"")')
-            fi
-            echo "dev space: $SPACE"
-            forge register Annex -s "$SPACE" --accept-terms --non-interactive --verbose
-            sed -i '/Placeholder for local validation/d' manifest.yml
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add manifest.yml
-            git commit -m "chore: register Forge app id [skip ci]"
-            git push
-          fi
-      - name: lint
-        run: forge lint --non-interactive
-        continue-on-error: true
-      - run: forge deploy -e development --non-interactive --verbose
-      - name: install or upgrade
-        run: |
-          SITE="${{ github.event.inputs.site || 'fankzhu.atlassian.net' }}"
-          forge install -e development --site "$SITE" --product jira --non-interactive --confirm-scopes \
-            || forge install -e development --site "$SITE" --product jira --upgrade --non-interactive --confirm-scopes
+          test "$(git rev-parse HEAD)" = "14c6cd138ec8ea178f9819338d33bfeb6638c8c8"
+          git diff --exit-code --quiet HEAD
+          grep -Fxq '  id: ari:cloud:ecosystem::app/76cc7174-8bc6-4faf-bd59-7f3a6af9fe25' manifest.yml
+          forge --version
+      - name: Deploy to Forge production
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          FORGE_DISABLE_ANALYTICS: "true"
+        run: forge deploy -e production --non-interactive
