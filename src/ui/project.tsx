@@ -76,13 +76,21 @@ function ProjectPage() {
         setNotice(`Deviation recorded on ${issue.key}.`);
         return;
       }
+      const syncReview = (updated: Dashboard) => {
+        setDashboard(updated);
+        const current = [...updated.runs, ...(updated.sample?.runs ?? [])].find(
+          (run) => run.agentId === selection.agentId && run.runId === selection.runId);
+        setSelected(current ? { ...selected, ...current } : undefined);
+        return current;
+      };
       const updated = action === 'sign'
         ? await invoke('approve', { ...selection, reason })
-        : await invoke('decideRelease', { ...selection, reason, choice: action });
-      setDashboard(updated);
-      const current = [...updated.runs, ...(updated.sample?.runs ?? [])].find(
-        (run) => run.agentId === selection.agentId && run.runId === selection.runId);
-      setSelected(current ? { ...selected, ...current } : undefined);
+        : await invoke('decideRelease', { ...selection, reason, choice: action }).catch(async (error) => {
+          // The server can persist a claim hold while refusing approval. Keep the original error.
+          await invoke('dashboard').then(syncReview).catch(() => undefined);
+          throw error;
+        });
+      const current = syncReview(updated);
       setNotice(action === 'sign' ? 'Evidence review signed. Release remains a separate decision.'
         : `Release decision recorded. ${current?.decision.status ?? 'Refresh runs to see the current status.'}`);
     });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { getAgentStatus, getValidationReport } from '../src/actions';
+import { claimWriteLock, issueClaims, recordIssueClaim } from '../src/claim-store';
 import { buildSuite } from '../src/core/validation';
 import { generateSample, sampleAgentId } from '../src/core/sample';
 
@@ -8,7 +9,8 @@ const fake = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireReleaseAdmin: vi.fn(),
   stale: false,
-  verifyIssue: vi.fn(),
+  staleClaims: false,
+  changelog: vi.fn(),
   requireVisible: vi.fn(),
   publishReport: vi.fn(),
   confluenceAvailable: vi.fn(),
@@ -35,7 +37,8 @@ vi.mock('@forge/kvs', () => ({
       where: (_field: string, prefix: string) => ({
         limit: () => ({
           getMany: async () => ({
-            results: fake.stale && prefix.startsWith('run:') ? [] : [...fake.data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
+            results: (fake.stale && prefix.startsWith('run:')) || (fake.staleClaims && prefix.startsWith('claim:'))
+              ? [] : [...fake.data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
           }),
         }),
       }),
@@ -55,8 +58,9 @@ vi.mock('../src/confluence', () => ({
 vi.mock('../src/jira-work', () => ({
   createGxpIssue: fake.createGxpIssue, attachReport: fake.attachReport,
 }));
-vi.mock('../src/claim-store', () => ({ verifyIssueAsUser: fake.verifyIssue }));
 vi.mock('../src/jira', () => ({
+  jiraIssue: async (key: string) => ({ key, id: key.split('-')[1], fields: { project: { key: 'DEV' } } }),
+  readChangelog: fake.changelog,
   requireReleaseAdmin: fake.requireReleaseAdmin,
   requireProjectAdmin: fake.requireAdmin,
   requireVisibleIssues: fake.requireVisible,
@@ -74,7 +78,8 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
   beforeEach(() => {
     fake.stale = false;
     fake.requireReleaseAdmin.mockReset().mockResolvedValue(undefined);
-    fake.verifyIssue.mockReset();
+    fake.staleClaims = false;
+    fake.changelog.mockReset().mockResolvedValue([]);
     fake.data.clear();
     fake.requireAdmin.mockReset().mockResolvedValue(undefined);
     fake.requireVisible.mockReset().mockResolvedValue(undefined);
@@ -234,7 +239,6 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     const clean = await replay('DEV', agent, 'owner', sample.version1.config, passing);
     const claim = { ...sample.claims[0], agentId: agent };
     fake.data.set('claim:1:example', claim);
-    fake.verifyIssue.mockResolvedValue({ claims: [claim], verification: [] });
     await approve('DEV', agent, clean.runId, 'qa', 'Checked');
     await expect(decideRelease('DEV', agent, clean.runId, 'qa', 'All good', 'Approved'))
       .rejects.toThrow('New unresolved claims');
@@ -246,6 +250,45 @@ describe('validation workflow with mocked Forge storage and product APIs', () =>
     await expect(decideRelease('DEV', agent, current.runId, 'qa', 'All good', 'Approved'))
       .rejects.toThrow('unresolved claim');
     expect((await getStatus('DEV', agent)).validatedVersion).toBeNull();
+  });
+
+  test('a newly recorded claim holds release even when every claim prefix query is stale', async () => {
+    const sample = generateSample();
+    const passing = Object.fromEntries(sample.tickets.map(({ key, outcome }) => [key, outcome]));
+    const agent = 'external';
+    const clean = await replay('DEV', agent, 'owner', sample.version1.config, passing);
+    await approve('DEV', agent, clean.runId, 'qa', 'Review');
+    fake.staleClaims = true;
+    const input = { ...sample.claims[0], agentId: agent, requestId: 'review-1', at: new Date().toISOString() };
+    const first = await recordIssueClaim(input);
+    const other = await recordIssueClaim({ ...input, requestId: 'review-2', agentId: 'other' });
+    expect(await recordIssueClaim(input)).toEqual(first);
+    await expect(recordIssueClaim({ ...input, changes: { priority: 'Low' } })).rejects.toThrow('different claim');
+    expect((await issueClaims('1')).map(c => c.id)).toEqual([other.id, first.id]);
+    await expect(decideRelease('DEV', agent, clean.runId, 'qa', 'Inspect', 'Approved')).rejects.toThrow('New unresolved');
+    expect(await getStatus('DEV', agent)).toMatchObject({ status: 'Changes Required', approvedRunId: null });
+    expect((await getReport('DEV', agent, clean.runId)).decision.unresolvedClaims).toBe(1);
+    fake.staleClaims = false;
+    expect(await issueClaims('1')).toHaveLength(2);
+    fake.data.delete('claim:1:' + first.id);
+    await expect(issueClaims('1')).rejects.toThrow('Incomplete claim history');
+  });
+
+  test('a release cannot interleave with a claim write and matching evidence can still be approved', async () => {
+    const sample = generateSample();
+    const passing = Object.fromEntries(sample.tickets.map(({ key, outcome }) => [key, outcome]));
+    const agent = 'external';
+    const clean = await replay('DEV', agent, 'owner', sample.version1.config, passing);
+    await approve('DEV', agent, clean.runId, 'qa', 'Review');
+    fake.data.set(claimWriteLock('DEV'), true);
+    await expect(decideRelease('DEV', agent, clean.runId, 'qa', 'Inspect', 'Approved')).rejects.toThrow('in progress');
+    expect((await getStatus('DEV', agent)).approvedRunId).toBeNull();
+    fake.data.delete(claimWriteLock('DEV'));
+    await recordIssueClaim({ ...sample.claims[0], agentId: agent, requestId: 'matched' });
+    fake.staleClaims = true;
+    fake.changelog.mockResolvedValue([sample.changes[0]]);
+    await decideRelease('DEV', agent, clean.runId, 'qa', 'All evidence matched', 'Approved');
+    expect((await getStatus('DEV', agent)).approvedRunId).toBe(clean.runId);
   });
 
   test('legacy evidence lacking claim results cannot become a baseline', async () => {

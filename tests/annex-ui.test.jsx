@@ -10,11 +10,12 @@ import { signRun } from '../src/core/signature';
 import { LivePlayground } from '../src/ui/live-playground';
 import { RunReview } from '../src/ui/run-review';
 
-const state = vi.hoisted(() => ({ viewer: 'reviewer', invoke: vi.fn(), rovo: vi.fn() }));
+const state = vi.hoisted(() => ({ viewer: 'reviewer', invoke: vi.fn(), rovo: vi.fn(), page: null }));
 vi.mock('@forge/bridge', () => ({ makeInvoke: () => state.invoke, rovo: { open: state.rovo } }));
 // Render UI Kit host elements without the Jira iframe or a network connection.
 vi.mock('@forge/react', () => ({
-  ...Object.fromEntries(('Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
+  default: { render: (element) => { state.page = element; } },
+  ...Object.fromEntries(('Badge Spinner Tab TabList TabPanel Tabs Textfield Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
     'SectionMessage Stack Text TextArea User').split(' ').map(name => [name, name])),
   xcss: value => value,
   DynamicTable: ({ rows }) => React.Children.toArray(rows.flatMap(row => row.cells.map(cell => cell.content))),
@@ -164,4 +165,31 @@ test('a passing v2 keeps an executable instruction and an approved reference for
   expect(root.findByProps({ id: 'retest-prompt' }).props.value).toBe(defaultPrompts[0]);
   expect(text(root)).toContain('v1 referenceApproved');
   expect(text(root)).toContain('v2 candidatePending Review');
+});
+
+test.each([true, false])('failed approval keeps the original error and refreshes a late hold when possible (refresh %s)', async (available) => {
+  await import('../src/ui/project');
+  const initial = { ...review(passing, true), agentId: 'external', versionHash: passing.versionHash };
+  const held = { ...initial, decision: { ...initial.decision, status: 'Changes Required',
+    blockers: ['One unresolved claim.'], unresolvedClaims: 1 } };
+  state.invoke.mockResolvedValueOnce({ runs: [initial] }).mockResolvedValueOnce(initial)
+    .mockRejectedValueOnce(new Error('Approval refused.'));
+  if (available) state.invoke.mockResolvedValueOnce({ runs: [held] });
+  else state.invoke.mockRejectedValueOnce(new Error('Refresh failed.'));
+  let page;
+  await act(async () => { page = create(state.page); });
+  const { root } = page;
+  await act(async () => button(root, 'Review run').props.onClick());
+  act(() => button(root, 'Approve release').props.onClick());
+  act(() => root.findByProps({ id: 'decision-reason' }).props.onChange({ target: { value: 'Reviewed' } }));
+  await act(async () => button(root, 'Confirm approval').props.onClick());
+  expect(state.invoke.mock.calls.map(([name]) => name)).toEqual(['dashboard', 'review', 'decideRelease', 'dashboard']);
+  expect(text(root)).toContain('Approval refused.');
+  expect(text(root)).not.toContain('Refresh failed.');
+  if (available) {
+    expect(text(root)).not.toContain('Pending Review');
+    expect(text(root)).toContain('One unresolved claim.');
+    expect(button(root, 'Confirm approval').props.isDisabled).toBe(true);
+  }
+  page.unmount();
 });

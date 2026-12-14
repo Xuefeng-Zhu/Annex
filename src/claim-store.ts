@@ -2,13 +2,36 @@ import { kvs, WhereConditions } from '@forge/kvs';
 import { claimToleranceMs, verifyClaims, type ActionClaim, type ChangeValue } from './core/claims';
 import { sha256 } from './core/version';
 import { jiraIssue, readChangelog } from './jira';
-import { listByPrefix, putOnce } from './storage';
+import { projectKey } from './input';
+import { listByPrefix, withStorageLock } from './storage';
 
 interface StoredClaim extends ActionClaim {
   issueId: string;
+  previousId?: string;
 }
 
 const prefix = (issueId: string) => `claim:${issueId}:`;
+const headKey = (issueId: string) => `claim-head:${issueId}`;
+export const claimWriteLock = (project: string) => `lock:claims:${project}`;
+
+// The legacy prefix can lag a write. Follow the transactional head through any
+// gaps, reusing indexed rows and fetching only missing claims by direct key.
+export async function issueClaims(issueId: string): Promise<ActionClaim[]> {
+  const rows = await listByPrefix<StoredClaim>(prefix(issueId));
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const visited = new Set<string>();
+  let id = await kvs.get<string>(headKey(issueId));
+  while (id) {
+    const row: StoredClaim | undefined = byId.get(id) ?? await kvs.get<StoredClaim>(prefix(issueId) + id);
+    if (visited.has(id) || !row || row.id !== id || row.issueId !== issueId) {
+      throw new Error('Incomplete claim history. Retry before approving release.');
+    }
+    visited.add(id);
+    byId.set(id, row);
+    id = row.previousId;
+  }
+  return [...byId.values()].map(({ issueId: _issueId, previousId: _previous, ...claim }) => claim);
+}
 
 export async function recordIssueClaim(input: {
   authorId: string; agentId: string; issueKey: string; requestId: string;
@@ -22,16 +45,26 @@ export async function recordIssueClaim(input: {
     id, issueId: issue.id, issueKey: issue.key, agentId: input.agentId,
     authorId: input.authorId, at, changes: input.changes,
   };
-  const stored = await putOnce(`${prefix(issue.id)}${id}`, claim);
-  if (sha256({ ...stored, issueKey: claim.issueKey }) !== sha256(claim)) {
-    throw new Error('Request ID already belongs to a different claim');
-  }
-  return { id, issueKey: issue.key, at: stored.at };
+  const project = projectKey((issue.fields.project as { key?: string } | undefined)?.key);
+  return withStorageLock(claimWriteLock(project), async () => {
+    const key = prefix(issue.id) + id;
+    const existing = await kvs.get<StoredClaim>(key);
+    if (existing) {
+      const { previousId: _previous, ...stored } = existing;
+      if (sha256({ ...stored, issueKey: claim.issueKey }) !== sha256(claim)) {
+        throw new Error('Request ID already belongs to a different claim');
+      }
+    } else {
+      const previousId = await kvs.get<string>(headKey(issue.id));
+      await kvs.transact().set(key, previousId ? { ...claim, previousId } : claim)
+        .set(headKey(issue.id), id).execute();
+    }
+    return { id, issueKey: issue.key, at };
+  });
 }
 
 async function getEvidence(issueId: string, issueKey: string, actor: 'user' | 'app') {
-  const stored = await listByPrefix<StoredClaim>(prefix(issueId));
-  const claims = stored.map(({ issueId: _issueId, ...claim }) => ({ ...claim, issueKey }));
+  const claims = (await issueClaims(issueId)).map(claim => ({ ...claim, issueKey }));
   const changes = claims.length ? await readChangelog(issueId, issueKey, actor) : [];
   // Keep evidence available to match other claims while the collection window is open.
   const verification = verifyClaims(claims, changes).filter((result) => {

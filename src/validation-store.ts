@@ -1,6 +1,5 @@
 import { kvs } from '@forge/kvs';
-import { verifyIssueAsUser } from './claim-store';
-import type { ActionClaim } from './core/claims';
+import { claimWriteLock, issueClaims, verifyIssueAsUser } from './claim-store';
 import { releaseDecision, reviewHash, type ComparisonBasis, type ReleaseChoice,
   type RetestEvidence, type ReleaseDecision, type ReleaseRecord } from './core/decision';
 import { confluenceAvailable, publishReport } from './confluence';
@@ -186,7 +185,7 @@ export async function getStatus(project: string, agent: string) {
 async function claimExceptions(project: string, agent: string, sourceIssues: Record<string, string>) {
   let count = 0;
   await Promise.all(Object.entries(sourceIssues).map(async ([key, issueId]) => {
-    const recorded = await listByPrefix<ActionClaim>(`claim:${issueId}:`);
+    const recorded = await issueClaims(issueId);
     if (!recorded.some((claim) => claim.agentId === agent)) return;
     const { claims, verification } = await verifyIssueAsUser(key, project);
     const relevant = claims.filter((claim) => claim.agentId === agent);
@@ -317,16 +316,21 @@ export async function decideRelease(project: string, agent: string, id: string, 
     };
     const result = releaseDecision({ ...stored, signature, release, unresolvedClaims });
     if (result.status !== choice) throw new Error(`Release blocked: ${result.blockers.join(' ')}`);
-    if (choice === 'Approved' && !stored.synthetic) {
+    const persist = async () => {
+      await kvs.set(releaseKey(project, agent, id), release, { keyPolicy: 'FAIL_IF_EXISTS' });
+      return result;
+    };
+    if (choice !== 'Approved' || stored.synthetic) return persist();
+    // Serialize the final Jira check and decision with incoming claims.
+    return withStorageLock(claimWriteLock(project), async () => {
       if (!stored.sourceIssues) throw new Error('Missing claim sources. Run a new validation.');
       const flags = await claimExceptions(project, agent, stored.sourceIssues);
       if (flags) {
         await kvs.set(holdKey(project, agent, id), flags, { keyPolicy: 'FAIL_IF_EXISTS' });
         throw new Error('New unresolved claims were found. Resolve them and run a new validation.');
       }
-    }
-    await kvs.set(releaseKey(project, agent, id), release, { keyPolicy: 'FAIL_IF_EXISTS' });
-    return result;
+      return persist();
+    });
   });
 }
 
