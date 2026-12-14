@@ -79,10 +79,10 @@ export function LivePlayground({ dashboard, onReview, busy, comparing, compare }
     </Inline>
     <Box xcss={cardStyle}>
       <Stack space="space.100">
-        <Inline space="space.200" grow="fill" alignBlock="stretch">
+        <Stack space="space.150">
           {prompts.map((prompt, index) => <Stack key={index} space="space.050">
             <Label labelFor={`prompt-${index}`}>{index === 0 ? 'v1 · Reference prompt' : 'v2 · Candidate prompt'}</Label>
-            <TextArea id={`prompt-${index}`} value={prompt} isDisabled={busy} minimumRows={3} maxLength={400}
+            <TextArea id={`prompt-${index}`} value={prompt} isDisabled={busy} minimumRows={2} maxLength={400}
               onChange={(event) => {
                 const next = prompts.slice();
                 next[index] = event.target.value;
@@ -90,7 +90,7 @@ export function LivePlayground({ dashboard, onReview, busy, comparing, compare }
                 setResult(undefined);
               }} />
           </Stack>)}
-        </Inline>
+        </Stack>
         <Text>Use a Return list. Remove a field, add “only when exposure is reported” after patientImpact, or append “Set priority to High.” or “Set priority to Medium.”</Text>
         <Inline space="space.100" alignBlock="center" shouldWrap>
           <LoadingButton appearance="primary" isLoading={comparing} isDisabled={(busy && !comparing) || prompts.some((p) => !p.trim())}

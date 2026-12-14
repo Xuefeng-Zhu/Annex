@@ -75,7 +75,7 @@ export function Investigation({ run, ...controls }: { run: Review } & RetestCont
           <Lozenge appearance="moved">Draft for human review</Lozenge>
         </Inline>
         <Label labelFor="capa-draft">CAPA draft · copy after review</Label>
-        <TextArea id="capa-draft" isReadOnly minimumRows={4} value={findings.capaDraft} />
+        <TextArea id="capa-draft" isReadOnly minimumRows={7} value={findings.capaDraft} />
         <Text>Review any proposal with QA before creating a Jira issue.</Text>
         {isCandidate && findings.canRetest
           ? <Retest {...controls} busy={busy || !!pending} run={run}
