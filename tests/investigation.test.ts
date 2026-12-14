@@ -71,6 +71,16 @@ test('live investigation derives the affected cohort, supplies an executable rep
   expect(mock.save).not.toHaveBeenCalled();
 });
 
+test('a clean candidate can be retested with its existing instruction without inventing a CAPA', async () => {
+  const record = candidate([defaultPrompts[1], defaultPrompts[0]]);
+  expose(record);
+  const result = await investigate('GXP', record.agentId);
+  expect(result.canRetest).toBe(true);
+  expect(result.regressions).toEqual([]);
+  expect(result.suggestedPrompt).toBe(defaultPrompts[0]);
+  expect(result.capaDraft).toContain('No corrective action proposed');
+});
+
 test('Jira fixture reports the newly failing deviations and CAPAs separately from two inherited failures', async () => {
   const sample = runSample();
   expose({ agentId: sampleAgentId, owner: 'owner', run: sample.candidate, version: sample.version2,

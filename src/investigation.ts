@@ -94,7 +94,7 @@ export async function investigate(project: string, agent: string, id?: string) {
   project = projectKey(project);
   agent = agentId(agent);
   await requireProjectAdmin(project);
-  const selected = id ? runId(id) : (await getStatus(project, agent)).latest?.runId;
+  const selected = id === undefined ? (await getStatus(project, agent)).latest?.runId : runId(id);
   if (!selected) throw new Error('No validation run found. Run a comparison or load the sample first.');
   const stored = await getRun(project, agent, selected);
   const { decision } = await reviewRun(project, agent, selected);
@@ -113,7 +113,15 @@ export async function investigate(project: string, agent: string, id?: string) {
   for (const { caseId, fields } of failed) {
     const changed = newFailures.get(caseId);
     const details = (grades: FieldGrade[]): Finding => ({
-      caseId, fields: grades.map(f => f.field), evidence: grades.map(evidenceFor).join('. '),
+      caseId, fields: grades.map(f => f.field),
+      evidence: grades.map(f => {
+        const reason = evidenceFor(f);
+        if ((live || fixture) && f.field === 'patientImpact' && f.evidence === 'missing-field') {
+          if (f.expected === 'None identified') return reason + ', expected “None identified”';
+          if (f.expected === 'Potential') return reason + ', expected “Potential”';
+        }
+        return reason;
+      }).join('. '),
       kind: live ? 'Deviation' : jira.get(caseId) ?? 'Case',
       ...(jira.has(caseId) && { jiraKey: caseId }),
     });
@@ -132,8 +140,12 @@ export async function investigate(project: string, agent: string, id?: string) {
   if (decision.unresolvedClaims) {
     patterns.push(`Reconcile ${decision.unresolvedClaims} unresolved ${fixture ? 'simulated ' : ''}claim or change exceptions before release.`);
   }
-  const suggestedPrompt = proposedInstruction(allFailed, live);
-  const activity = failed.length ? `Investigate ${failedCaseIds.join(', ')}. Check ${[...new Set(allFailed.map(f => f.field))].join(', ')} against the frozen evidence.` : '';
+  // A clean playground candidate already has a grammar-checked prompt suitable for replay.
+  const suggestedPrompt = live && !allFailed.length ? stored.version.config.instructions
+    : proposedInstruction(allFailed, live);
+  const failedFields = [...new Set(allFailed.map(f => f.field))];
+  const activity = failed.length
+    ? `Investigate ${failedCaseIds.join(', ')}. Check ${failedFields.join(', ')} against the frozen evidence.` : '';
   const capaDraft = failed.length || decision.blockers.length ? [
     'CAPA draft for human confirmation. No Jira issue has been created.',
     `Hold release for ${agent} and assess the affected cases in run ${run.id}.`,
@@ -144,7 +156,8 @@ export async function investigate(project: string, agent: string, id?: string) {
   ].filter(Boolean).join(' ') : 'No corrective action proposed from these results. QA retains release authority.';
   return {
     agentId: agent, runId: run.id, status: decision.status, blockers: decision.blockers,
-    source: live ? 'Live execution on synthetic cases' : fixture ? 'Synthetic fixture with preset outputs and simulated history' : 'Externally supplied outputs on Jira evidence',
+    source: live ? 'Live execution on synthetic cases'
+      : fixture ? 'Synthetic fixture with preset outputs and simulated history' : 'Externally supplied outputs on Jira evidence',
     score: run.score, suiteHash: run.suiteHash, comparisonBasis: stored.comparisonBasis ?? null,
     regressions, fieldRegressions, otherFailures, failedCaseIds, patterns, suggestedPrompt, capaDraft,
     canRetest: live && !!stored.referenceRunId && !stored.retest && stored.comparisonBasis === 'Playground reference',
