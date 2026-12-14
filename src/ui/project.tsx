@@ -1,6 +1,6 @@
 import { makeInvoke } from '@forge/bridge';
 import ForgeReconciler, { Badge, Box, Button, Heading, Inline, Label, List, ListItem, LoadingButton, Lozenge,
-  ProgressBar, SectionMessage, SectionMessageAction, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea } from '@forge/react';
+  ProgressBar, ProgressTracker, SectionMessage, SectionMessageAction, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, User, xcss } from '@forge/react';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
@@ -24,9 +24,20 @@ function formatScore(score: Run['score']) {
   return `${score.passed}/${score.total} (${score.percent}%)`;
 }
 
+const kpiStyle = xcss({
+  padding: 'space.200',
+  backgroundColor: 'elevation.surface.raised',
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'radius.medium',
+  width: '100%',
+  height: '100%',
+});
+
 function Kpi({ label, children }: { label: string; children: ReactNode }) {
-  return <Box xcss={cardStyle}>
-    <Stack space="space.050">
+  return <Box xcss={kpiStyle}>
+    <Stack space="space.100">
       <Text>{label}</Text>
       {children}
     </Stack>
@@ -124,10 +135,7 @@ function ProjectPage() {
     isDisabled={confirmReset || (busy && operation !== 'load')} onClick={loadSample}>Load GxP sample</LoadingButton>;
 
   return <Stack space="space.200">
-    <Stack space="space.050">
-      <Heading size="large">Annex</Heading>
-      <Text>Validation desk for AI agents in GxP-regulated Jira projects</Text>
-    </Stack>
+    <Text>Validation desk for AI agents in GxP-regulated Jira projects</Text>
     {candidate && <SectionMessage appearance={validated ? 'success' : 'error'}
       title={validated ? 'Validated' : `Do not release ${version}`}
       actions={<SectionMessageAction onClick={() => setTab(validated ? 3 : 1)}>
@@ -139,7 +147,7 @@ function ProjectPage() {
         {` · QA signature ${candidate.signature ? 'recorded' : 'pending'}`}
       </Text>
     </SectionMessage>}
-    {dashboard && <Inline space="space.100" shouldWrap>
+    {dashboard && <Inline space="space.150" grow="fill" alignBlock="stretch">
       <Kpi label="Pass rate">
         <Heading size="small">{baseline && candidate
           ? `v1 ${baseline.score.passed}/${baseline.score.total} → v2 ${candidate.score.passed}/${candidate.score.total}`
@@ -155,12 +163,14 @@ function ProjectPage() {
       </> : <Text>No claim summary</Text>}</Kpi>
       <Kpi label="QA status">{candidate ? <QaStatus signed={Boolean(candidate.signature)} /> : <Text>No run to sign</Text>}</Kpi>
     </Inline>}
-    {sample && <Inline space="space.100" shouldWrap>
-      {steps.map(({ text, done }) => <Inline key={text} space="space.050" alignBlock="center">
-        <Text>{text}</Text>
-        <Lozenge appearance={done ? 'success' : 'default'}>{done ? 'Done' : 'Pending'}</Lozenge>
-      </Inline>)}
-    </Inline>}
+    {sample && <ProgressTracker label="Demo progress" items={steps.map(({ text, done }, index) => {
+      const current = steps.findIndex((step) => !step.done);
+      return {
+        id: `step-${index}`, label: text,
+        percentageComplete: done ? 100 : 0,
+        status: done ? 'visited' : index === current ? 'current' : 'unvisited',
+      };
+    })} />}
     {dashboard && guidedStart && <Box xcss={cardStyle}>
       <Stack space="space.100">
         <Heading size="small">Start here</Heading>
@@ -218,7 +228,7 @@ function ProjectPage() {
             rows={[...latest.values()].map((run) => {
               const valid = isValidated(run, run.runId === sampleRunId ? claims?.flagged : 0);
               return {
-                key: run.agentId, values: [run.agentId, run.owner, <Hash value={run.versionHash} />,
+                key: run.agentId, values: [run.agentId, <User accountId={run.owner} />, <Hash value={run.versionHash} />,
                   <Lozenge appearance={valid ? 'success' : 'default'}>{valid ? 'Validated' : 'Unvalidated'}</Lozenge>],
               };
             })} />
