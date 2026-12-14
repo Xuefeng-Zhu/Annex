@@ -1,6 +1,6 @@
 import { makeInvoke } from '@forge/bridge';
 import ForgeReconciler, { Badge, Box, Button, Heading, Inline, Label, List, ListItem, LoadingButton, Lozenge,
-  ProgressBar, ProgressTracker, SectionMessage, SectionMessageAction, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, User, xcss } from '@forge/react';
+  ProgressBar, SectionMessage, SectionMessageAction, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, User, xcss } from '@forge/react';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
@@ -171,14 +171,17 @@ function ProjectPage() {
         <Text>{candidate.signature ? `Signed ${candidate.signature.signedAt.slice(0, 10)}` : 'Awaiting QA e-signature'}</Text>
       </> : <Text>No run to sign</Text>}</Kpi>
     </Inline>}
-    {sample && <ProgressTracker label="Demo progress" spacing="compact" items={steps.map(({ text, done }, index) => {
-      const current = steps.findIndex((step) => !step.done);
-      return {
-        id: `step-${index}`, label: text,
-        percentageComplete: done ? 100 : 0,
-        status: done ? 'visited' : index === current ? 'current' : 'unvisited',
-      };
-    })} />}
+    {sample && <Inline space="space.100" alignBlock="center" shouldWrap>
+      {steps.map(({ text, done }, index) => {
+        const current = steps.findIndex((step) => !step.done);
+        return <Inline key={text} space="space.100" alignBlock="center">
+          {index > 0 && <Text>→</Text>}
+          <Lozenge appearance={done ? 'success' : index === current ? 'inprogress' : 'default'}>
+            {`${done ? '✓' : index + 1} ${text}`}
+          </Lozenge>
+        </Inline>;
+      })}
+    </Inline>}
     {dashboard && guidedStart && <Box xcss={cardStyle}>
       <Stack space="space.100">
         <Heading size="small">Start here</Heading>
