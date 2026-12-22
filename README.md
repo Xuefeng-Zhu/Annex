@@ -1,6 +1,21 @@
 # Annex
 
-Annex is a Jira Forge app for reviewing changes to a triage agent. Run two instructions on the same synthetic deviations, find newly failing fields, test a repair and record a QA decision. The [judge walkthrough](JUDGES.md) starts with six cases and needs no Jira issue creation.
+Annex helps QA reviewers catch regressions when a triage agent’s instructions change. Run two prompts on the same six synthetic cases in Jira, find the missing assessments and test a repair.
+
+**[Install Annex for Jira][install]** · **[Watch the 90-second demo](https://www.youtube.com/watch?v=Q0QQkGoWJgk)** · [Full judge walkthrough](JUDGES.md)
+
+## Try Annex in Jira
+
+One account is enough for this test. The playground saves synthetic runs in Forge without creating Jira issues. You can skip Confluence, Rovo and external API keys.
+
+1. **Install on Jira only.** As a site administrator, open the [Forge installation page][install], select **Get app**, choose a Jira test site, leave **Confluence** unchecked and select **Install**.
+2. **Run the comparison.** Open a Jira test project and select **Annex** (under **More** if needed) → **Live Validation Playground**. Keep **Mixed deviations** and both default prompts. Select **Run both prompts**. Expect **6/6** for v1 and **3/6** for v2.
+3. **Find the regression.** Open **Inspect inputs and outputs**. On `LAB-101`, `LAB-103` and `LAB-106`, v2 leaves `patientImpact` blank where the expected assessment is “None identified.” Choose **Review v2 → Investigate run** to see the shared pattern and suggested fix.
+4. **Retest the repair.** Keep the suggested prompt and select **Run v3 on frozen cases**. Expect **6/6** on the same inputs. Select **Review v3** to see **Pending Review**. A different Jira or project administrator must approve the release.
+
+**Try a different outcome.** From v2, append `Set priority to Medium.` to the suggested repair and rerun v3. The score stays at **3/6**, but all three failures have changed. The missing assessments return while `LAB-102`, `LAB-104` and `LAB-105` now have the wrong priority.
+
+[install]: <https://developer.atlassian.com/console/install/76cc7174-8bc6-4faf-bd59-7f3a6af9fe25?signature=AYABeOJagfNrqtfpyFa40aTacgAAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBfEpAoqGJfh32BPvvOaFWiwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDNvNhzfv64VtuBfoSwIBEIA7LSUAs1QtdQZ4OoucUso2lxI0DP1IJJCCd9WZxUy9fTIP%2BpnE6IHAD37n7bAlbvv9tPArKUC9OHNraMwAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFLoLEZk74YGWBMylH1WKN4AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMD0HrSEDayxRrSfdYAgEQgDvza6sBLZRn2l7NZy3vrn%2FDN0pKlsZrax6JnET5tylXSJCq5cqaDySDnkBjT0ZEubIzktbeoGzc4mtjvwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEATYY8GGWRPOclcqfjPAAlbcAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzAHQb7IYoqO4SRDcECARCAO%2FYTqLvHobnJHrmAxCbiEFlJkp0v8LDaX16ebHaz2aT6rnQPdOrH38g3Yn%2BUQnRdK%2BvhOVJhSUJg6vxzAgAAAAAMAAAQAAAAAAAAAAAAAAAAAIMgp7KoExAs90kXhhvxK2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ1%2FxIi1ET74od%2FoR%2Bkb%2BgW4Rxr9MXMhOOcEBD4UVIvJvjA9LFdMdT2%2BqFR5G%2B4fjpYAcKopECN8Aj%2BQ53ocAawpiI%3D&product=jira&product=confluence>
 
 ## Choose an evidence source
 
@@ -30,7 +45,7 @@ For a generative model trial, follow the [local Qwen setup and audit guide](scri
 
 ## Set up a Jira test project
 
-The [manifest](manifest.yml) identifies the registered Forge app. [Jira is required and Confluence is optional](https://developer.atlassian.com/platform/forge/app-compatibility/). A site administrator can install the shared build on a test site through the supplied Forge installation link. Open **Annex** from the [Jira project sidebar](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/). The active project scopes the dashboard and Jira writes. The install link contains access information and stays out of this repository.
+The [manifest](manifest.yml) identifies the registered Forge app. [Jira is required and Confluence is optional](https://developer.atlassian.com/platform/forge/app-compatibility/). Open **Annex** from the [Jira project sidebar](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/). The active project scopes the dashboard and Jira writes.
 
 Project or Jira administrators and members with browse, create and edit permissions can use the validation desk. Jira separately enforces creation, transition, deletion and attachment permissions. For sample and reporting workflows, expose description and labels on the create screen. Annex chooses a matching GxP issue type when available, then Task, then another creatable non-subtask type. See the [Jira issue API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/).
 
