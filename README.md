@@ -2,7 +2,12 @@
 
 Annex helps QA reviewers catch regressions when a triage agent’s instructions change. Run two prompts on the same six synthetic cases in Jira, find the missing assessments and test a repair.
 
-**[Install Annex for Jira][install]** · **[Watch the 90-second demo](https://www.youtube.com/watch?v=Q0QQkGoWJgk)** · [See the Rovo retest](docs/rovo.md) · [Full judge walkthrough](JUDGES.md)
+**[Install Annex for Jira][install]** · **[Watch the full demo (3:50)](https://www.youtube.com/watch?v=u8eOAxrRUPE)** · [See the Rovo retest](docs/rovo.md) · [Full judge walkthrough](JUDGES.md)
+
+- **Jira** · [0:30 Run two prompts](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=30s) · [1:10 Compare patient impact scores](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=70s)
+- **Rovo** · [1:25 Ask why v2 failed](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=85s) · [1:50 Review the fix and CAPA draft](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=110s) · [2:10 Confirm the retest](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=130s)
+- **Results** · [2:20 Check the 6/6 result](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=140s) · [2:30 Match the run ID in Jira](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=150s) · [2:40 Same score, different failures](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=160s)
+- **QA** · [2:55 Separate signing from approval](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=175s) · [3:20 Save the Jira report](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=200s)
 
 ## Try Annex in Jira
 

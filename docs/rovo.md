@@ -1,8 +1,10 @@
 # Validation Officer in Rovo
 
-[Install Annex for Jira](../README.md#annex) · [Run the six cases](../JUDGES.md#run-and-inspect-two-versions) · [Watch the Jira demo](https://www.youtube.com/watch?v=Q0QQkGoWJgk&t=50s)
+[Install Annex for Jira](../README.md#annex) · [Run the six cases](../JUDGES.md#run-and-inspect-two-versions) · [1:25 Watch the Rovo investigation](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=85s)
 
-On December 22, 2026 we opened **Ask Validation Officer** from a failed v2 review on Jira staging. The screenshots below show the live Rovo conversation and the resulting Jira review. The 90-second video shows the investigation action in Jira. All six records were synthetic.
+On December 22, 2026 we opened **Ask Validation Officer** from a failed v2 review on Jira staging. The screenshots below show the live Rovo conversation and the resulting Jira review. All six records were synthetic.
+
+[Full demo (3:50)](https://www.youtube.com/watch?v=u8eOAxrRUPE) · [1:50 Proposed repair](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=110s) · [2:10 Human confirmation](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=130s) · [2:20 Retest result](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=140s) · [2:30 Matching Jira run](https://www.youtube.com/watch?v=u8eOAxrRUPE&t=150s)
 
 ## 1. Investigate the exact run
 
