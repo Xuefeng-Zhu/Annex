@@ -54,7 +54,7 @@ export function Investigation({ run, onChatOpened, ...controls }: { run: Review 
         onClick={() => void inspect('rovo')}>Ask Validation Officer</LoadingButton>
       <Text>Optional Rovo chat may use credits. Investigate run uses stored grades only.</Text>
     </Inline>
-    {isCandidate && !findings && <Text>Investigate run to review the proposed fix and retest v3.</Text>}
+    {isCandidate && !findings && <Text>Investigate run to test the suggested fix here. In Rovo, review the proposed prompt before replying RUN RETEST. Confirm the synthetic retest if prompted, then refresh Runs.</Text>}
     {error && <SectionMessage appearance="error">{error}</SectionMessage>}
     {findings && <Box xcss={cardStyle}>
       <Stack space="space.150">

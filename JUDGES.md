@@ -6,7 +6,7 @@ A triage instruction changes from “assess every case” to “only when exposu
 
 ## Start in a test project
 
-Use the Forge installation link from the judging form on a Jira test site. Open a project where you can browse, create and edit issues, or where you are a Jira or project administrator. Select **Annex → Live Validation Playground**. Confluence, Rovo and sample issue creation are optional. The playground stores synthetic runs in Forge. Keep real patient and business details out of prompts.
+Use the [installation link in the README](README.md#annex) or the judging form. As a site admin, choose **Get app**, select a Jira test site, leave Confluence unchecked and select **Install**. If Jira shows “Installation already exists”, check the project’s **More** menu for Annex. For a clean installation use another authorized test site. Open a project where you can browse, create and edit issues, or where you are a Jira or project administrator. Select **Annex → Live Validation Playground**. Confluence, Rovo and sample issue creation are optional. The playground stores synthetic runs in Forge. Keep real patient and business details out of prompts.
 
 ## Run and inspect two versions
 
@@ -19,25 +19,25 @@ The Forge runner uses a trained Naive Bayes model with a constrained field polic
 
 ## Record a decision and retest
 
-**With one account**, review v2 in **Runs**, enter a reason such as “Synthetic test. Three missing assessments. Withhold release.” and choose **Sign evidence**. The status stays **Changes Required**. If your account is a Jira or project administrator, you can choose **Reject release**, give a reason and confirm. An owner cannot approve their own run. You can still investigate and retest without a second account.
+**With one account**, open **Review v2** or select its **Review run** button in **Runs**. Enter a reason such as “Synthetic test. Three missing assessments. Withhold release.” and choose **Sign evidence**. The status stays **Changes Required**. If your account is a Jira or project administrator, you can choose **Reject release**, give a reason and confirm. An owner cannot approve their own run. You can still investigate and retest without a second account.
 
 **With two accounts**, have the first person run the mixed comparison. A different Jira or project administrator can open **Runs → Review run** for that v1, check the passing result, sign its evidence, then select **Approve release**, enter a reason and confirm. Use **Refresh runs** after changing accounts or recording decisions. Check that v1 is **Approved**. Review and reject v2 as above. A signed or rejected v2 cannot replace an approved baseline.
 
 1. On the original v2, select **Investigate run**. Review the proposed CAPA and edit the v3 instruction if desired. Choose **Run v3 on frozen cases**. Annex checks the original model and input set and saves a new run.
-2. Compare v3 with both v1 and v2. The suggested repair requires an assessment on every case. The default mixed example should recover the three missing assessments. The view identifies whether release checks used an approved baseline or an unapproved comparison reference.
+2. Compare v3 with both v1 and v2. The suggested repair requires an assessment on every case. The default mixed example should recover the three missing assessments. The summary compares fixes with v2 and regressions with v1. Release checks may use a different approved baseline, shown separately. Choose **Close review** to return to the previous tab.
 3. For a counterexample, append `Set priority to Medium.` to the repaired instruction and retest from v2. The three missing assessments recover, but `LAB-102`, `LAB-104` and `LAB-105` now have incorrect priorities. A total of **3/6** hides three fixes and three new regressions.
 4. Select **Review v3** to inspect the actual result. A clean run starts at **Pending Review**. A failing one remains blocked. Sign the evidence, then have an independent administrator decide whether a passing run merits approval. With one account, leave a passing run pending.
 5. To test report delivery, use **Reports → Save to Jira** on the signed run. This creates or reuses a Change Control issue and attaches an HTML report. Check the decision, reviewer, v3 comparisons and trace matrix. A signed report can document rejection. **File deviation in Jira** is a separate optional write for a failed run.
 
 ## Ask the Validation Officer
 
-If Rovo is enabled, **Ask Validation Officer** opens the agent with the selected project, agent and run. Chat may consume Rovo credits. Try the question below on the failed candidate.
+Open the failed v2 in **Runs → Review run → Ask Validation Officer**. On a Rovo-enabled site, Annex opens a chat with the project, agent and exact run ID. Chat may consume Rovo credits. Without Rovo, use **Investigate run** and compare with the [actual staging conversation and Jira result](docs/rovo.md).
 
 > Why did v2 fail, and which deviations require investigation?
 
 Check the cited fields, patterns and suggested action against **Investigate run**. The CAPA is a draft. Only a person should create a Jira issue after reviewing it. The assistant cannot sign or approve.
 
-For an optional chat retest of an eligible `annex-live` v2, ask to repeat the frozen cases. Check the project, full run ID and exact proposed prompt. Reply **`RUN RETEST`** in a separate message only if you want to save that new synthetic run. Refresh **Runs** to inspect the result.
+For an optional chat retest of an eligible `annex-live` v2, ask to repeat the frozen cases. Check the project, full run ID and exact proposed prompt. Reply **`RUN RETEST`** in a separate message only if you want to save that new synthetic run. If Rovo shows an action card, verify **Retest a synthetic candidate** and its inputs, then choose **Confirm selected** once. Close chat, click **Refresh runs** and open **Runs**. Match the new run ID to the reply. **Review run** shows the frozen v1/v2 comparisons and a separate release status.
 
 ## Check the separate 40-case sample
 

@@ -1,6 +1,6 @@
 import { makeInvoke } from '@forge/bridge';
 import ForgeReconciler, { Badge, Box, Button, Heading, Inline, LoadingButton, SectionMessage,
-  Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, User, xcss } from '@forge/react';
+  Modal, ModalBody, ModalHeader, ModalTitle, ModalTransition, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, User, xcss } from '@forge/react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
 import { summarizeClaims } from './claim-summary';
@@ -243,6 +243,8 @@ function ProjectPage() {
       {selected && dashboard && <Modal key={selected.runId} width="large" shouldScrollInViewport={false} onClose={closeReview}>
         <ModalHeader>
           <ModalTitle>{selected.retest ? 'Review v3' : 'Review run'} · {selected.decision.status}</ModalTitle>
+          {/* Keep the first focusable control above the scrollable evidence on short screens. */}
+          <Button isDisabled={busy} onClick={closeReview}>Close review</Button>
         </ModalHeader>
         <ModalBody>
           <Stack space="space.150">
@@ -258,9 +260,6 @@ function ProjectPage() {
               onReports={() => { closeReview(); navigate(tabs.reports); }} />
           </Stack>
         </ModalBody>
-        <ModalFooter>
-          <Button isDisabled={busy} onClick={closeReview}>Close review</Button>
-        </ModalFooter>
       </Modal>}
     </ModalTransition>
   </Stack>;

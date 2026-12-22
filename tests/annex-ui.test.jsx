@@ -15,7 +15,7 @@ vi.mock('@forge/bridge', () => ({ makeInvoke: () => state.invoke, rovo: { open: 
 // Render UI Kit host elements without the Jira iframe or a network connection.
 vi.mock('@forge/react', () => ({
   default: { render: (element) => { state.page = element; } },
-  ...Object.fromEntries(('Modal ModalHeader ModalBody ModalTitle ModalFooter ModalTransition Badge Spinner Tab TabList TabPanel Tabs Textfield Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
+  ...Object.fromEntries(('Modal ModalHeader ModalBody ModalTitle ModalTransition Badge Spinner Tab TabList TabPanel Tabs Textfield Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
     'SectionMessage Stack Text TextArea User').split(' ').map(name => [name, name])),
   xcss: value => value,
   DynamicTable: ({ rows }) => React.Children.toArray(rows.flatMap(row => row.cells.map(cell => cell.content))),
@@ -211,7 +211,9 @@ test('review v3 starts in a separate dialog and distinguishes candidate fixes fr
   expect(text(modal)).toContain('Review v3 · Pending Review');
   expect(text(modal)).toContain('3 fixes vs v2 · 0 regressions vs v1');
   expect(text(modal)).not.toContain('0 regressions · 0 fixes');
-  act(() => button(modal, 'Close review').props.onClick());
+  const close = button(modal.findByType('ModalHeader'), 'Close review');
+  expect(modal.findAllByType('Button')[0]).toBe(close);
+  act(() => close.props.onClick());
   expect(root.findAllByType('Modal')).toHaveLength(0);
   page.unmount();
 });
