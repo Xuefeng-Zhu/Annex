@@ -61,7 +61,7 @@ function Report({ report }: { report: StoredReport }) {
       <ReportField label="Executed">{run.createdAt}</ReportField>
       <ReportField label="Cases passed">{formatScore(run.score)}</ReportField>
       <ReportField label="Risk"><RiskStatus risk={run.risk} /></ReportField>
-      {comparison && <>
+      {comparison && (!report.evidence.retest || comparisonBasis === 'Approved baseline') && <>
         <ReportField label={comparisonBasis ?? 'Comparison version'}><Hash value={comparison.previousVersion} /></ReportField>
         <ReportField label="Change">
           {`${comparison.regressions.length} regressions · ${comparison.fixes.length} fixes · ${points(comparison.deltaPercentagePoints)}`}

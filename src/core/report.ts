@@ -1,4 +1,5 @@
 import { releaseDecision, type ComparisonBasis, type RetestEvidence, type ReleaseDecision } from './decision';
+import { retestSummary } from './retest-summary';
 import { signatureMatchesRun, type SignatureRecord } from './signature';
 import type { RunComparison, ValidationRun } from './validation';
 import type { AgentVersion } from './version';
@@ -49,6 +50,7 @@ ${comparison.regressions.length} regressions and ${comparison.fixes.length} fixe
     : '<p>No reference run was selected.</p>';
   const followUp = data.retest ? [
     '<h3>v3 verification on the frozen suite</h3>',
+    `<p><strong>${xml(retestSummary(data.retest))}</strong></p>`,
     ...([['v1', data.retest.referenceRunId, data.retest.vsReference],
       ['v2', data.retest.candidateRunId, data.retest.vsCandidate]] as const).map(([name, id, change]) =>
       `<p>${name} <code>${xml(id)}</code> to v3. ${change.previous.passed}/${change.previous.total} to ${change.current.passed}/${change.current.total} passed. Fixed cases: ${xml(change.fixes.map(c => c.caseId).join(', ') || 'None')}. Regressions: ${xml(change.regressions.map(c => c.caseId).join(', ') || 'None')}.</p>`),
@@ -82,8 +84,8 @@ ${version.config.model === 'fixture-triage' ? '<p>Synthetic fixture with preset 
 <p>Run <code>${xml(run.id)}</code> executed at ${xml(run.createdAt)}.</p>
 <p>${run.score.passed}/${run.score.total} cases passed (${run.score.percent.toFixed(2)}%).
 Risk: ${xml(run.risk)}.</p>
-${drift}
 ${followUp}
+${data.retest && comparisonBasis === 'Playground reference' ? '<p>v1 was a comparison reference. No approved baseline was used.</p>' : drift}
 <h2>PQ — Performance Qualification</h2>
 <p>${data.synthetic ? 'Synthetic playground suite' : 'Frozen suite'} <code>${xml(run.suiteHash)}</code></p>
 <p>Signing the evidence records a review only. Release approval requires a separate decision.</p>

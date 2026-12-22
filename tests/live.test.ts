@@ -162,6 +162,7 @@ test('fresh installation rehearsal keeps the approved v1, rejected v2 and real r
   expect(report.decision.status).toBe('Approved');
   for (const id of [v1.run.id, v2.run.id, v3.run.id]) expect(report.storageXhtml).toContain(id);
   expect(report.storageXhtml).toContain('Fixed cases: LAB-101, LAB-103, LAB-106');
+  expect(report.storageXhtml).toContain('3 fixes vs v2 · 0 regressions vs v1');
   expect(await getAgentStatus(query)).toMatchObject({ status: 'Approved', approvedRunId: v3.run.id });
   expect((await getValidationReport(source)).decision.status).toBe('Rejected');
   // Optional audit export for offline reproduction. Never read from a real tenant in this suite.

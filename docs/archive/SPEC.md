@@ -1,3 +1,5 @@
+> Historical planning notes. For the shipped app and current judging steps, see the [README](../../README.md) and [judge walkthrough](../../JUDGES.md).
+
 # Annex — GxP validation desk for AI agents on Jira (Codegeist 2026)
 
 Category: Apps for Specialized Industries (pharma / medical device / GxP). Bonus: Rovo agent, Rovo MCP, Marketplace (submit for listing).

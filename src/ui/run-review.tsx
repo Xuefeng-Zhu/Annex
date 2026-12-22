@@ -39,14 +39,22 @@ export function RunReview({ run, busy, pending, onAction, onReports, ...controls
       {run.agentId === 'gxp-triage' && <Text>Synthetic GxP sample with preset outputs and simulated change history.</Text>}
       <Text>{formatScore(run.score)} cases passed · {run.createdAt}</Text>
       <ProgressBar ariaLabel="Case pass rate" value={run.score.percent / 100} />
-      {run.delta !== null && <Text>
+      {!run.retest && run.delta !== null && <Text>
         {run.comparisonBasis ?? 'Comparison reference'} · {run.regressions} regressions · {run.fixes} fixes · {points(run.delta)}
       </Text>}
       {!!blockers.length && <SectionMessage appearance="warning" title="Release blocked">
         {blockers.map((reason) => <Text key={reason}>{reason}</Text>)}
       </SectionMessage>}
       {run.instructions && <Text>Tested prompt · {run.instructions}</Text>}
-      {run.retest && <RetestTrace evidence={run.retest} remaining={run.failures.map(c => c.caseId)} />}
+      {run.retest && <>
+        <RetestTrace evidence={run.retest} remaining={run.failures.map(c => c.caseId)} />
+        {run.comparisonBasis === 'Approved baseline' && run.referenceRunId
+          ? <Inline space="space.050" shouldWrap>
+              <Text>Approved baseline used for release checks</Text><Hash value={run.referenceRunId} />
+              <Text>{run.regressions} regressions · {run.fixes} fixes</Text>
+            </Inline>
+          : <Text>No approved baseline at execution. v1 served as a comparison reference.</Text>}
+      </>}
       <Investigation key={status} run={run} {...controls} busy={busy} />
       <Heading size="small">Failing fields</Heading>
       <EvidenceTable empty="All fields passed." label="Failing fields" columns={['Case', 'Field', 'Expected', 'Observed', 'Evidence']}

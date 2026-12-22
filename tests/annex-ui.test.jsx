@@ -15,7 +15,7 @@ vi.mock('@forge/bridge', () => ({ makeInvoke: () => state.invoke, rovo: { open: 
 // Render UI Kit host elements without the Jira iframe or a network connection.
 vi.mock('@forge/react', () => ({
   default: { render: (element) => { state.page = element; } },
-  ...Object.fromEntries(('Badge Spinner Tab TabList TabPanel Tabs Textfield Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
+  ...Object.fromEntries(('Modal ModalHeader ModalBody ModalTitle ModalFooter ModalTransition Badge Spinner Tab TabList TabPanel Tabs Textfield Box Button Code Heading Inline Label Link LoadingButton Lozenge ProgressBar ' +
     'SectionMessage Stack Text TextArea User').split(' ').map(name => [name, name])),
   xcss: value => value,
   DynamicTable: ({ rows }) => React.Children.toArray(rows.flatMap(row => row.cells.map(cell => cell.content))),
@@ -134,6 +134,7 @@ test('v3 uses the edited instruction, shows both prior comparisons and remaining
   act(() => button(root, 'Run v3 on frozen cases').props.onClick());
   expect(onRetest.mock.calls[0][0]).toEqual({ runId: failing.id, prompt: changed });
   expect(text(root)).toContain('v3 · 3/6 (50%)');
+  expect(text(root)).toContain('3 fixes vs v2 · 3 regressions vs v1');
   expect(text(root)).toContain('No approved baseline at execution');
   expect(text(root)).toContain('LAB-101, LAB-103, LAB-106');
   expect(text(root)).toContain('Remaining failing cases · LAB-102, LAB-104, LAB-105');
@@ -192,4 +193,38 @@ test.each([true, false])('failed approval keeps the original error and refreshes
     expect(button(root, 'Confirm approval').props.isDisabled).toBe(true);
   }
   page.unmount();
+});
+
+test('review v3 starts in a separate dialog and distinguishes candidate fixes from the reference', async () => {
+  await import('../src/ui/project');
+  const clean = { ...review(passing, false), delta: 0, comparisonBasis: 'Playground reference',
+    regressions: 0, fixes: 0, retestOf: failing.id, versionHash: passing.versionHash,
+    retest: { referenceRunId: passing.id, candidateRunId: failing.id,
+      vsReference: compareRuns(passing, passing), vsCandidate: compareRuns(failing, passing) } };
+  state.invoke.mockResolvedValueOnce({ runs: [clean] }).mockResolvedValueOnce(clean);
+  let page;
+  await act(async () => { page = create(state.page); });
+  const { root } = page;
+  await act(async () => button(root, 'Review run').props.onClick());
+  const modal = root.findByType('Modal');
+  expect(modal.props.shouldScrollInViewport).toBe(false);
+  expect(text(modal)).toContain('Review v3 · Pending Review');
+  expect(text(modal)).toContain('3 fixes vs v2 · 0 regressions vs v1');
+  expect(text(modal)).not.toContain('0 regressions · 0 fixes');
+  act(() => button(modal, 'Close review').props.onClick());
+  expect(root.findAllByType('Modal')).toHaveLength(0);
+  page.unmount();
+});
+
+test('Rovo receives the live candidate ID and only dismisses review after opening successfully', async () => {
+  const onChatOpened = vi.fn();
+  state.rovo.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce(undefined);
+  const { root } = create(<RunReview run={pair} onChatOpened={onChatOpened} />);
+  await act(async () => button(root, 'Ask Validation Officer').props.onClick());
+  expect(onChatOpened).not.toHaveBeenCalled();
+  expect(text(root)).toContain('The stored investigation remains available');
+  await act(async () => button(root, 'Ask Validation Officer').props.onClick());
+  expect(onChatOpened).toHaveBeenCalledTimes(1);
+  expect(state.rovo.mock.calls[1][0].prompt).toContain(`agentId annex-live, runId ${pair.runId}`);
+  expect(state.invoke).not.toHaveBeenCalled();
 });

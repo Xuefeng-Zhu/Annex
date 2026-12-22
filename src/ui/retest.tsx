@@ -1,5 +1,6 @@
 import { Button, Heading, Inline, Label, LoadingButton, Stack, Text, TextArea } from '@forge/react';
 import { useState } from 'react';
+import { retestSummary } from '../core/retest-summary';
 import type { RetestEvidence } from '../core/decision';
 import type { UiResolvers } from '../index';
 import { EvidenceTable, formatScore, Hash, points, QaStatus, type Dashboard, type Review, type Run } from './evidence-table';
@@ -11,6 +12,7 @@ export type RetestControls = {
   onRetest: (input: Parameters<UiResolvers['retest']>[0], done: (result: Result) => void) => void;
   busy: boolean;
   retesting: boolean;
+  onChatOpened?: () => void;
 };
 
 export function RetestTrace({ evidence, remaining }: { evidence: RetestEvidence; remaining: string[] }) {
@@ -21,6 +23,7 @@ export function RetestTrace({ evidence, remaining }: { evidence: RetestEvidence;
   ];
   return <Stack space="space.100">
     <Heading size="small">v3 · {formatScore(vsCandidate.current)} passed on the frozen suite</Heading>
+    <Text>{retestSummary(evidence)}</Text>
     <EvidenceTable label="v3 comparisons" columns={['Compared with', 'Prior score', 'Change', 'Cases fixed', 'Regressions']}
       rows={changes.map(({ name, id, change }) => ({
         key: name, values: [

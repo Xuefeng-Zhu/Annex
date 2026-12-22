@@ -1,3 +1,5 @@
+> Historical planning notes. For the shipped app and current judging steps, see the [README](../../README.md) and [judge walkthrough](../../JUDGES.md).
+
 Build the Forge app described in SPEC.md in this directory (Atlassian Forge, Node 22 runtime, UI Kit, @forge/api, @forge/kvs or @forge/storage, @forge/resolver). Forge CLI 16 is at /workspace/tools/npm-global/bin/forge (not logged in; do not deploy). Use the official docs at developer.atlassian.com/platform/forge (web search allowed) for exact manifest syntax: rovo:agent, action, rovo:mcp (tools = action keys; also add app.rovo metadata), jira:projectPage, jira:issuePanel, scheduledTrigger, trigger (avi:jira:updated:issue).
 
 Phase 1 (this run):

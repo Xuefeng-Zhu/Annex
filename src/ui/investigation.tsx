@@ -9,7 +9,7 @@ import { Retest, type RetestControls } from './retest';
 const invoke = makeInvoke<UiResolvers>();
 type Findings = Awaited<ReturnType<UiResolvers['investigate']>>;
 
-export function Investigation({ run, ...controls }: { run: Review } & RetestControls) {
+export function Investigation({ run, onChatOpened, ...controls }: { run: Review } & RetestControls) {
   const { busy } = controls;
   const isCandidate = run.agentId === 'annex-live' && !!run.referenceRunId && !run.retestOf
     && run.comparisonBasis === 'Playground reference';
@@ -36,6 +36,7 @@ export function Investigation({ run, ...controls }: { run: Review } & RetestCont
           type: 'forge', agentKey: 'validation-officer', agentName: 'Validation Officer',
           prompt: `${question} Use projectKey ${projectKey}, agentId ${run.agentId}, runId ${run.runId}. Cite stored evidence, suggest a prompt repair and draft a CAPA for human review. Do not change Jira or make a release decision.`,
         });
+        onChatOpened?.();
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);

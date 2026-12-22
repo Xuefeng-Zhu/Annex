@@ -1,3 +1,5 @@
+> Historical planning notes. For the shipped app and current judging steps, see the [README](../../README.md) and [judge walkthrough](../../JUDGES.md).
+
 Phase 2 (local only, no deploy/push). Target site has ONLY Jira Service Management (project SUP, service_desk) and NO Confluence. Adapt:
 1. Make Confluence publishing optional (feature-detect; if unavailable, store the IQ/OQ/PQ validation report in Forge storage and render it in a jira:projectPage "Validation Reports" tab + attach it as an HTML/PDF-ish attachment or comment on the Change Control issue). Keep the Confluence path working if present.
 2. Use JSM request types/issue types generically: create Change Control / Deviation issues with whatever issue types exist in the target project (look up via /rest/api/3/issue/createmeta or project issue types; fall back to "Task"/the first non-subtask type). Put GxP fields in labels + description (ADF) instead of custom fields.

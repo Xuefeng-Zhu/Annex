@@ -1,6 +1,6 @@
 import { makeInvoke } from '@forge/bridge';
 import ForgeReconciler, { Badge, Box, Button, Heading, Inline, LoadingButton, SectionMessage,
-  Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, User, xcss } from '@forge/react';
+  Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, User, xcss } from '@forge/react';
 import { useEffect, useState } from 'react';
 import type { UiResolvers } from '../index';
 import { summarizeClaims } from './claim-summary';
@@ -60,7 +60,6 @@ function ProjectPage() {
   }
 
   function review({ agentId, runId }: Pick<Run, 'agentId' | 'runId'>) {
-    navigate(tabs.runs);
     setSelected(undefined);
     void perform('review', async () => {
       setSelected(await invoke('review', { agentId, runId }));
@@ -96,6 +95,13 @@ function ProjectPage() {
     });
   }
 
+  function closeReview() {
+    if (busy) return;
+    setSelected(undefined);
+    setError('');
+    setNotice('');
+  }
+
   const sample = dashboard?.sample;
   const claims = sample ? summarizeClaims(sample) : undefined;
   const runs = [...(dashboard?.runs ?? []), ...(sample?.runs ?? []).slice().reverse()];
@@ -104,13 +110,16 @@ function ProjectPage() {
     if (!latest.has(run.agentId)) latest.set(run.agentId, run);
   }
 
+  const feedback = <>
+    {error && <SectionMessage appearance="error">{error}</SectionMessage>}
+    {notice && <SectionMessage appearance="information">{notice}</SectionMessage>}
+  </>;
   return <Stack space="space.200">
     <Inline spread="space-between" alignBlock="center" shouldWrap>
       <Heading size="medium">Agent validation</Heading>
       <Button isDisabled={busy} onClick={refresh}>Refresh runs</Button>
     </Inline>
-    {error && <SectionMessage appearance="error">{error}</SectionMessage>}
-    {notice && <SectionMessage appearance="information">{notice}</SectionMessage>}
+    {!selected && feedback}
     {problems.length > 0 && <SectionMessage appearance="warning">
       {problems.map((problem, index) => <Text key={index}>{problem}</Text>)}
     </SectionMessage>}
@@ -200,14 +209,6 @@ function ProjectPage() {
       </Box></TabPanel>
       <TabPanel><Box xcss={panelStyle}>
         <Stack space="space.200">
-          {selected && <RunReview key={selected.runId} run={selected} onAction={record}
-            dashboard={dashboard} onReview={review} retesting={operation === 'retest'}
-            onRetest={(request, done) => void perform('retest', async () => {
-              const { dashboard, result } = await invoke('retest', request);
-              setDashboard(dashboard);
-              done(result);
-            })}
-            busy={busy} pending={operation} onReports={() => navigate(tabs.reports)} />}
           <Heading size="small">Validation runs</Heading>
           <EvidenceTable label="Validation runs" columns={['Agent', 'Run', 'Pass rate', 'Risk', 'Release', 'Review']}
             empty="Compare prompts in the playground or load the GxP sample."
@@ -238,6 +239,30 @@ function ProjectPage() {
           }))} />
       </Box></TabPanel>
     </Tabs>}
+    <ModalTransition>
+      {selected && dashboard && <Modal key={selected.runId} width="large" shouldScrollInViewport={false} onClose={closeReview}>
+        <ModalHeader>
+          <ModalTitle>{selected.retest ? 'Review v3' : 'Review run'} · {selected.decision.status}</ModalTitle>
+        </ModalHeader>
+        <ModalBody>
+          <Stack space="space.150">
+            {feedback}
+            <RunReview run={selected} onAction={record}
+              dashboard={dashboard} onReview={review} retesting={operation === 'retest'}
+              onRetest={(request, done) => void perform('retest', async () => {
+                const { dashboard, result } = await invoke('retest', request);
+                setDashboard(dashboard);
+                done(result);
+              })}
+              busy={busy} pending={operation} onChatOpened={closeReview}
+              onReports={() => { closeReview(); navigate(tabs.reports); }} />
+          </Stack>
+        </ModalBody>
+        <ModalFooter>
+          <Button isDisabled={busy} onClick={closeReview}>Close review</Button>
+        </ModalFooter>
+      </Modal>}
+    </ModalTransition>
   </Stack>;
 }
 
